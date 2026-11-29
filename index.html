@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#10151b" />
     <meta name="description" content="以香霖堂为舞台的独立经营游戏" />
     <title>香霖堂 · 独立经营游戏</title>
@@ -10,9 +10,16 @@
   <body>
     <main class="game-shell" aria-label="香霖堂独立经营游戏">
       <div id="game-root" aria-label="游戏画面"></div>
-      <p id="game-status" class="sr-only" aria-live="polite">第 3 天。博丽灵梦正在询问一只旧式怀表。</p>
+      <p id="game-status" class="sr-only" aria-live="polite">香霖堂奇货录主菜单。可继续游戏、开始新游戏或读取存档。</p>
     </main>
-    <p class="controls-hint">1 店铺 · 2 工坊 · 3 研究室 · Esc 返回店铺 · 物品按格子占位 · 拖动时滚轮旋转 / 中键翻面 · R 重置试玩</p>
+    <p class="controls-hint">主菜单：方向键选择 / Enter 确认 · 游戏内：1 店铺 / 2 工坊 / 3 研究室 / 4 土地 · N 夜间行动 · Ctrl+S 存档</p>
+    <aside class="orientation-hint" role="status" aria-live="polite">
+      <div class="orientation-card">
+        <div class="orientation-glyph" aria-hidden="true"></div>
+        <strong class="portrait-copy">请横屏游玩</strong>
+        <span class="portrait-copy">请将设备横过来进入香霖堂</span>
+      </div>
+    </aside>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

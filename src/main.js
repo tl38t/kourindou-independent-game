@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { ShopScene } from './shop-scene.js';
+import { TitleScene } from './title-scene.js';
 import './style.css';
 
 const WIDTH = 1280;
@@ -23,10 +24,10 @@ const game = new Phaser.Game({
     antialias: false,
     roundPixels: true,
   },
-  scene: [ShopScene],
+  scene: [TitleScene, ShopScene],
 });
 
-game.canvas.setAttribute('aria-label', '香霖堂独立经营游戏。按 1、2、3 切换店铺、工坊、研究室，按 Esc 返回店铺。');
+game.canvas.setAttribute('aria-label', '香霖堂奇货录主菜单。可继续游戏、开始新游戏或读取浏览器本地存档。');
 game.canvas.setAttribute('role', 'application');
 game.canvas.setAttribute('tabindex', '0');
 

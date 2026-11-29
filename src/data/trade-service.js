@@ -9,10 +9,10 @@ export class TradeService {
 
   quotePurchase(itemOrId, price) {
     const item = this.itemStore.find(itemOrId);
-    if (!item || item.owner !== ITEM_OWNER.CUSTOMER_REIMU || item.state !== ITEM_STATE.PENDING_PURCHASE) {
+    if (!item || ![ITEM_OWNER.CUSTOMER, ITEM_OWNER.CUSTOMER_REIMU].includes(item.owner)
+      || item.state !== ITEM_STATE.PENDING_PURCHASE) {
       return { ok: false, reason: 'item-not-pending-purchase' };
     }
-    if (item.appraisal.status !== 'appraised') return { ok: false, reason: 'item-not-appraised' };
     if (!Number.isSafeInteger(price) || price < 0) return { ok: false, reason: 'invalid-price' };
     return { ok: true, price, balance: this.balance };
   }
@@ -38,6 +38,45 @@ export class TradeService {
     }
     this.balance -= price;
     return { ok: true, item, balance: this.balance };
+  }
+
+  purchaseBatch({ offers, totalPrice, canPlace = () => true, acquiredAt }) {
+    if (!Array.isArray(offers) || offers.length < 2) return { ok: false, reason: 'invalid-batch' };
+    if (!Number.isSafeInteger(totalPrice) || totalPrice < 0) return { ok: false, reason: 'invalid-price' };
+    if (!Number.isSafeInteger(this.balance) || this.balance < totalPrice) {
+      return { ok: false, reason: 'insufficient-funds' };
+    }
+    if (!Number.isSafeInteger(this.balance - totalPrice)) return { ok: false, reason: 'invalid-balance' };
+
+    const items = [];
+    for (const offer of offers) {
+      const item = this.itemStore.find(offer?.itemOrId);
+      if (!item || ![ITEM_OWNER.CUSTOMER, ITEM_OWNER.CUSTOMER_REIMU].includes(item.owner)
+        || item.state !== ITEM_STATE.PENDING_PURCHASE) {
+        return { ok: false, reason: 'item-not-pending-purchase' };
+      }
+      if (!offer.placement || !canPlace(item, offer.placement, items.length)) {
+        return { ok: false, reason: 'inventory-full' };
+      }
+      items.push({ item, placement: offer.placement });
+    }
+
+    try {
+      for (const { item, placement } of items) {
+        this.itemStore.transition(item, ITEM_STATE.PLAYER_INVENTORY, {
+          expectedState: ITEM_STATE.PENDING_PURCHASE,
+          owner: ITEM_OWNER.PLAYER,
+          column: placement.column,
+          row: placement.row,
+          acquiredAt: typeof acquiredAt === 'function' ? acquiredAt(item) : acquiredAt,
+        });
+      }
+    } catch (error) {
+      return { ok: false, reason: 'commit-failed', error };
+    }
+
+    this.balance -= totalPrice;
+    return { ok: true, items: items.map(({ item }) => item), balance: this.balance };
   }
 
   quoteSale(itemOrId, price) {
@@ -77,7 +116,7 @@ export class TradeService {
     return this.saleQuotes.has(id);
   }
 
-  sell(itemOrId, price, buyer = ITEM_OWNER.CUSTOMER_REIMU) {
+  sell(itemOrId, price, buyer = ITEM_OWNER.CUSTOMER) {
     const item = this.itemStore.find(itemOrId);
     if (!item || item.owner !== ITEM_OWNER.PLAYER || !this.saleQuotes.has(item.instanceId)
       || ![ITEM_STATE.PLAYER_INVENTORY, ITEM_STATE.DISPLAY_CASE].includes(item.state)) {
