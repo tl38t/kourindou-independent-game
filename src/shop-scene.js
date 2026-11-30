@@ -41,6 +41,14 @@ const VISITOR_SPRITES = Object.freeze({
   '村民·老婆婆': { enter: 'village-elder-enter', leave: 'village-elder-leave', bob: 1.6 },
   '黑猫妖怪': { enter: 'yokai-cat-black-enter', leave: 'yokai-cat-black-leave' },
   '三花猫妖怪': { enter: 'yokai-cat-calico-enter', leave: 'yokai-cat-calico-leave' },
+  '商贩装扮的狸妖': { enter: 'tanuki-merchant-enter', leave: 'tanuki-merchant-leave' },
+  '旅人装扮的狸妖': { enter: 'tanuki-traveler-enter', leave: 'tanuki-traveler-leave' },
+  '河童小贩': { enter: 'kappa-vendor-enter', leave: 'kappa-vendor-leave' },
+  '河童修理工': { enter: 'kappa-repairer-enter', leave: 'kappa-repairer-leave' },
+  雾雨魔理沙: { enter: 'marisa-enter', leave: 'marisa-leave' },
+  博丽灵梦: { enter: 'reimu-enter', leave: 'reimu-leave' },
+  上白泽慧音: { enter: 'keine-enter', leave: 'keine-leave' },
+  '爱丽丝·玛格特罗伊德': { enter: 'alice-enter', leave: 'alice-leave' },
 });
 const CUSTOMER_STEP_BOB = 3;
 const CUSTOMER_STEP_DURATION = 180;
@@ -113,29 +121,28 @@ export class ShopScene extends Phaser.Scene {
     this.load.image('yokai-cat-black-leave', assetUrl('npcs/yokai-cat-black-leave.png'));
     this.load.image('yokai-cat-calico-enter', assetUrl('npcs/yokai-cat-calico-enter.png'));
     this.load.image('yokai-cat-calico-leave', assetUrl('npcs/yokai-cat-calico-leave.png'));
+    this.load.image('tanuki-traveler-enter', assetUrl('npcs/tanuki-traveler-enter.png'));
+    this.load.image('tanuki-traveler-leave', assetUrl('npcs/tanuki-traveler-leave.png'));
+    this.load.image('tanuki-merchant-enter', assetUrl('npcs/tanuki-merchant-enter.png'));
+    this.load.image('tanuki-merchant-leave', assetUrl('npcs/tanuki-merchant-leave.png'));
+    this.load.image('kappa-vendor-enter', assetUrl('npcs/kappa-vendor-enter.png'));
+    this.load.image('kappa-vendor-leave', assetUrl('npcs/kappa-vendor-leave.png'));
+    this.load.image('kappa-repairer-enter', assetUrl('npcs/kappa-repairer-enter.png'));
+    this.load.image('kappa-repairer-leave', assetUrl('npcs/kappa-repairer-leave.png'));
+    this.load.image('marisa-enter', assetUrl('npcs/marisa-enter.png'));
+    this.load.image('marisa-leave', assetUrl('npcs/marisa-leave.png'));
+    this.load.image('reimu-enter', assetUrl('npcs/reimu-enter.png'));
+    this.load.image('reimu-leave', assetUrl('npcs/reimu-leave.png'));
+    this.load.image('keine-enter', assetUrl('npcs/keine-enter.png'));
+    this.load.image('keine-leave', assetUrl('npcs/keine-leave.png'));
+    this.load.image('alice-enter', assetUrl('npcs/alice-enter.png'));
+    this.load.image('alice-leave', assetUrl('npcs/alice-leave.png'));
     this.load.image('kappa-furnace', assetUrl('kappa-salvage-furnace.png'));
   }
 
   create(data = {}) {
-    this.game.canvas.setAttribute('aria-label', '香霖堂经营画面。按 1、2、3、4 切换店铺、工坊、研究室和土地，按 N 查看夜间行动，按 Esc 返回店铺。');
-    this.mobileViewReady = false;
-    this.mobileLayer = null;
-    this.mobileMediaQuery = window.matchMedia?.('(orientation: landscape) and ((max-width: 959px) or (max-height: 539px))');
-    this.mobileMode = this.mobileMediaQuery?.matches || false;
-    if (this.mobileMediaQuery) {
-      this.mobileModeChangeHandler = (event) => {
-        if (event.matches !== this.mobileMode) this.scene.restart();
-      };
-      this.mobileMediaQuery.addEventListener('change', this.mobileModeChangeHandler);
-      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-        this.mobileMediaQuery?.removeEventListener('change', this.mobileModeChangeHandler);
-      });
-    }
-    this.mobileTab = 'shop';
-    this.mobileItemsPage = 0;
-    this.mobileShopPage = 0;
-    this.mobileSelectedItemId = null;
-    this.mobileToastMessage = null;
+    this.game.canvas.setAttribute('aria-label', '香霖堂经营画面。按 1、2、3 切换土地、工坊和店铺，按 4 打开工坊研究室，按 N 查看夜间行动，按 Esc 返回店铺。');
+    this.touchMode = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     this.phase = 'prep';
     this.customerState = 'away';
     this.customerTween = null;
