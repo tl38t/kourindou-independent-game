@@ -31,6 +31,17 @@ const FAIRY_SPRITE_SIZE = 1254;
 const FAIRY_CROP_HEIGHT = FAIRY_SPRITE_SIZE;
 const FAIRY_SPRITE_SCALE = 0.44;
 const FAIRY_FRONT_SIZE = { width: 998, height: 1575, scale: 0.36 };
+const VISITOR_SPRITE_SIZE = { width: 688, height: 768, scale: 0.7 };
+const VISITOR_SPRITES = Object.freeze({
+  '普通妖精·蓝': { enter: 'ordinary-fairy-blue-enter', leave: 'ordinary-fairy-blue-leave' },
+  '向日葵妖精·黄': { enter: 'sunflower-fairy-yellow-enter', leave: 'sunflower-fairy-yellow-leave' },
+  '向日葵妖精·橙': { enter: 'sunflower-fairy-orange-enter', leave: 'sunflower-fairy-orange-leave' },
+  '村民·农夫': { enter: 'village-farmer-enter', leave: 'village-farmer-leave' },
+  '村民·小摊贩': { enter: 'village-peddler-enter', leave: 'village-peddler-leave' },
+  '村民·老婆婆': { enter: 'village-elder-enter', leave: 'village-elder-leave', bob: 1.6 },
+  '黑猫妖怪': { enter: 'yokai-cat-black-enter', leave: 'yokai-cat-black-leave' },
+  '三花猫妖怪': { enter: 'yokai-cat-calico-enter', leave: 'yokai-cat-calico-leave' },
+});
 const CUSTOMER_STEP_BOB = 3;
 const CUSTOMER_STEP_DURATION = 180;
 const CUSTOMER_WALK_DURATION = 2800;
@@ -86,6 +97,22 @@ export class ShopScene extends Phaser.Scene {
       frameHeight: FAIRY_SPRITE_SIZE,
     });
     this.load.image('ordinary-fairy-front', assetUrl('npcs/ordinary-fairy-front.png'));
+    this.load.image('ordinary-fairy-blue-enter', assetUrl('npcs/ordinary-fairy-blue-enter.png'));
+    this.load.image('ordinary-fairy-blue-leave', assetUrl('npcs/ordinary-fairy-blue-leave.png'));
+    this.load.image('sunflower-fairy-yellow-enter', assetUrl('npcs/sunflower-fairy-yellow-enter.png'));
+    this.load.image('sunflower-fairy-yellow-leave', assetUrl('npcs/sunflower-fairy-yellow-leave.png'));
+    this.load.image('sunflower-fairy-orange-enter', assetUrl('npcs/sunflower-fairy-orange-enter.png'));
+    this.load.image('sunflower-fairy-orange-leave', assetUrl('npcs/sunflower-fairy-orange-leave.png'));
+    this.load.image('village-farmer-enter', assetUrl('npcs/village-farmer-enter.png'));
+    this.load.image('village-farmer-leave', assetUrl('npcs/village-farmer-leave.png'));
+    this.load.image('village-peddler-enter', assetUrl('npcs/village-peddler-enter.png'));
+    this.load.image('village-peddler-leave', assetUrl('npcs/village-peddler-leave.png'));
+    this.load.image('village-elder-enter', assetUrl('npcs/village-elder-enter.png'));
+    this.load.image('village-elder-leave', assetUrl('npcs/village-elder-leave.png'));
+    this.load.image('yokai-cat-black-enter', assetUrl('npcs/yokai-cat-black-enter.png'));
+    this.load.image('yokai-cat-black-leave', assetUrl('npcs/yokai-cat-black-leave.png'));
+    this.load.image('yokai-cat-calico-enter', assetUrl('npcs/yokai-cat-calico-enter.png'));
+    this.load.image('yokai-cat-calico-leave', assetUrl('npcs/yokai-cat-calico-leave.png'));
     this.load.image('kappa-furnace', assetUrl('kappa-salvage-furnace.png'));
   }
 
@@ -1128,6 +1155,15 @@ export class ShopScene extends Phaser.Scene {
   }
 
   setCustomerBustFrame() {
+    const visitorSprite = VISITOR_SPRITES[this.currentGuest?.name];
+    if (visitorSprite) {
+      this.customerSprite.setTexture(visitorSprite.enter)
+        .setCrop(0, 0, VISITOR_SPRITE_SIZE.width, VISITOR_SPRITE_SIZE.height)
+        .setScale(VISITOR_SPRITE_SIZE.scale)
+        .setOrigin(0.5, 0)
+        .setFlipX(false);
+      return;
+    }
     if (this.currentGuest?.name === '普通妖精·红') {
       this.customerSprite.setTexture('ordinary-fairy-red').setFrame(0)
         .setCrop(0, 0, FAIRY_SPRITE_SIZE, FAIRY_CROP_HEIGHT)
@@ -1140,7 +1176,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   hasCustomerArt(guest = this.currentGuest) {
-    return guest?.name === '博丽灵梦' || guest?.name === '普通妖精·红';
+    return guest?.name === '博丽灵梦' || guest?.name === '普通妖精·红'
+      || Boolean(VISITOR_SPRITES[guest?.name]);
   }
 
   startCustomerIdle() {
@@ -1181,9 +1218,10 @@ export class ShopScene extends Phaser.Scene {
       this.setCustomerBustFrame();
       const entryStartX = -this.customerSprite.displayWidth / 2 - 8;
       this.customerSprite.setPosition(entryStartX, CUSTOMER_POSE.y).setFlipX(false).setAlpha(1);
+      const stepBob = VISITOR_SPRITES[this.currentGuest.name]?.bob ?? CUSTOMER_STEP_BOB;
       this.customerWalkTween = this.tweens.add({
         targets: this.customerSprite,
-        y: CUSTOMER_POSE.y - CUSTOMER_STEP_BOB,
+        y: CUSTOMER_POSE.y - stepBob,
         duration: CUSTOMER_STEP_DURATION,
         ease: 'Sine.easeInOut',
         yoyo: true,
@@ -1421,9 +1459,16 @@ export class ShopScene extends Phaser.Scene {
     this.hideSellerOfferCards();
     this.counterPrompt.setVisible(false);
     const hasCustomerArt = this.hasCustomerArt();
+    const visitorSprite = VISITOR_SPRITES[this.currentGuest?.name];
     const isOrdinaryFairy = this.currentGuest?.name === '普通妖精·红';
     if (hasCustomerArt) {
-      if (isOrdinaryFairy) {
+      if (visitorSprite) {
+        this.customerSprite.setTexture(visitorSprite.leave)
+          .setCrop(0, 0, VISITOR_SPRITE_SIZE.width, VISITOR_SPRITE_SIZE.height)
+          .setScale(VISITOR_SPRITE_SIZE.scale)
+          .setOrigin(0.5, 0)
+          .setFlipX(false).setAlpha(1).setY(CUSTOMER_POSE.y);
+      } else if (isOrdinaryFairy) {
         this.customerSprite.setTexture('ordinary-fairy-front')
           .setCrop(0, 0, FAIRY_FRONT_SIZE.width, FAIRY_FRONT_SIZE.height)
           .setScale(FAIRY_FRONT_SIZE.scale)
@@ -1432,9 +1477,10 @@ export class ShopScene extends Phaser.Scene {
       } else {
         this.customerSprite.setFlipX(true).setAlpha(1).setY(CUSTOMER_POSE.y);
       }
+      const stepBob = visitorSprite?.bob ?? CUSTOMER_STEP_BOB;
       this.customerWalkTween = this.tweens.add({
         targets: this.customerSprite,
-        y: CUSTOMER_POSE.y - CUSTOMER_STEP_BOB,
+        y: CUSTOMER_POSE.y - stepBob,
         duration: CUSTOMER_STEP_DURATION,
         ease: 'Sine.easeInOut',
         yoyo: true,
