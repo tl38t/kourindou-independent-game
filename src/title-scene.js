@@ -74,45 +74,72 @@ export class TitleScene extends Phaser.Scene {
   }
 
   createMobileMenu() {
-    this.add.rectangle(W / 2, H / 2, W, H, 0x070a0d, 0.42).setDepth(2);
-    this.panelSkin(W / 2, H / 2, 968, 630, 3, 0.98, true);
-    this.add.text(286, 90, '香霖堂奇货录', {
-      fontFamily: FONT, fontSize: '34px', color: '#f1e8d4', fontStyle: 'bold',
+    this.add.rectangle(1018, H / 2, 524, H, 0x0b1015, 0.32).setDepth(2);
+    const frame = this.add.graphics().setDepth(3);
+    frame.lineStyle(1, 0xa8905e, 0.36).lineBetween(74, 104, 1206, 104);
+    frame.lineStyle(1, 0x68716f, 0.3).lineBetween(74, 626, 1206, 626);
+
+    this.add.text(120, 130, '森近霖之助的古董店', {
+      fontFamily: FONT, fontSize: '20px', color: '#d7caa8',
+    }).setDepth(4);
+    this.add.text(120, 204, '幻想乡 · 山间旧店', {
+      fontFamily: FONT, fontSize: '24px', color: '#e2b86f',
+    }).setDepth(4);
+    this.add.text(112, 252, '香霖堂奇货录', {
+      fontFamily: FONT, fontSize: '56px', color: '#f1e8d4', fontStyle: 'bold',
+      stroke: '#11171d', strokeThickness: 6,
+    }).setDepth(4);
+    this.add.text(120, 332, '外界旧物与幻想乡居民的买卖经营', {
+      fontFamily: FONT, fontSize: '21px', color: '#e8e0cd',
+    }).setDepth(4);
+
+    const chapter = this.add.graphics().setDepth(4);
+    chapter.fillStyle(0x141a1e, 0.88).fillRect(120, 404, 220, 42);
+    chapter.lineStyle(1, 0xa8905e, 0.9).strokeRect(120.5, 404.5, 219, 41);
+    this.add.text(138, 415, '第一篇  ·  红雾异变', {
+      fontFamily: FONT, fontSize: '16px', color: '#e2b86f',
+    }).setDepth(5);
+
+    this.panelSkin(1000, 360, 530, 624, 5, true);
+    this.add.text(770, 76, '主菜单', {
+      fontFamily: FONT, fontSize: '32px', color: '#d7caa8', fontStyle: 'bold',
     }).setDepth(6);
-    this.add.text(286, 143, this.save
+    const startLine = this.save
       ? `自动存档 · 第 ${Number.isSafeInteger(this.save.day) ? this.save.day : ECONOMY.startingDay} 天`
-      : '幻想乡 · 山间旧店 · 红雾异变篇', {
-      fontFamily: FONT, fontSize: '19px', color: '#a8a798',
+      : '红雾异变篇 · 新游戏从第一天开始';
+    this.add.text(772, 120, startLine, {
+      fontFamily: FONT, fontSize: '18px', color: '#a8a798',
     }).setDepth(6);
 
     this.menuButtons = [];
     this.addMobileMenuButton({ id: 'continue', label: '继续游戏', description: '接着最近的自动存档继续经营',
-      enabled: Boolean(this.save), y: 218, action: () => this.continueGame() });
+      enabled: Boolean(this.save), x: 760, y: 172, action: () => this.continueGame() });
     this.addMobileMenuButton({ id: 'new', label: '开始新游戏', description: '从第一天开始经营香霖堂',
-      enabled: true, y: 330, action: () => this.requestNewGame() });
+      enabled: true, x: 760, y: 276, action: () => this.requestNewGame() });
     this.addMobileMenuButton({ id: 'load', label: '读取存档', description: '查看并载入浏览器中的存档',
-      enabled: true, y: 442, action: () => this.openLoadMenu() });
+      enabled: true, x: 760, y: 380, action: () => this.openLoadMenu() });
     this.paintMenuButtons();
-    const footer = this.save ? this.getSaveCaption(this.save) : '尚无存档 · 新游戏将从第一天开始';
-    this.add.text(286, 564, footer, {
-      fontFamily: FONT, fontSize: '16px', color: this.save ? '#a5cbb6' : '#a8a798',
-      wordWrap: { width: 710 },
+
+    const line = this.add.graphics().setDepth(6);
+    line.lineStyle(1, 0x505b59, 0.78).lineBetween(770, 488, 1230, 488);
+    this.add.text(772, 508, this.save ? this.getSaveCaption(this.save) : '尚无存档 · 新游戏将从第一天开始', {
+      fontFamily: FONT, fontSize: '19px', color: this.save ? '#a5cbb6' : '#a8a798',
+      wordWrap: { width: 460 },
     }).setDepth(6);
-    this.add.text(286, 598, '存档保存在当前浏览器', {
-      fontFamily: FONT, fontSize: '14px', color: '#777f7b',
+    this.add.text(772, 564, '存档保存在当前浏览器', {
+      fontFamily: FONT, fontSize: '18px', color: '#777f7b',
     }).setDepth(6);
   }
 
-  addMobileMenuButton({ id, label, description, enabled, y, action }) {
-    const x = 264;
-    const width = 752;
-    const height = 90;
+  addMobileMenuButton({ id, label, description, enabled, x, y, action }) {
+    const width = 460;
+    const height = 92;
     const art = this.buttonSkin(x + width / 2, y + height / 2, width, height, 5);
-    const title = this.add.text(x + 34, y + 13, label, {
-      fontFamily: FONT, fontSize: '22px', color: '#e8e0cd', fontStyle: 'bold',
+    const title = this.add.text(x + 24, y + 10, label, {
+      fontFamily: FONT, fontSize: '28px', color: '#e8e0cd', fontStyle: 'bold',
     }).setDepth(9);
-    const detail = this.add.text(x + 34, y + 49, description, {
-      fontFamily: FONT, fontSize: '16px', color: enabled ? '#a8a798' : '#707874',
+    const detail = this.add.text(x + 24, y + 52, description, {
+      fontFamily: FONT, fontSize: '20px', color: enabled ? '#a8a798' : '#707874',
     }).setDepth(9);
     const zone = this.add.zone(x, y, width, height).setOrigin(0).setDepth(10);
     if (enabled) {
