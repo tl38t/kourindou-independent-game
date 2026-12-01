@@ -1,4 +1,4 @@
-import { ECONOMY } from './catalog.js';
+import { ECONOMY, ITEM_DEFINITIONS } from './catalog.js';
 
 export const ORDINARY_VISITORS = [
   {
@@ -43,12 +43,27 @@ export const SPECIAL_VISITORS = [
 
 const pick = (list, random) => list[Math.floor(random() * list.length)];
 
-function makeVisit(profile, day, serial, random, special = false, displayedCategories = []) {
-  const role = random() < 0.52 ? 'seller' : 'buyer';
+function makeVisit(profile, day, serial, random, special = false, signboardNotices = []) {
+  const buyNotices = signboardNotices.filter((notice) => notice.action === 'buy');
+  const sellNotices = signboardNotices.filter((notice) => notice.action === 'sell');
+  const sellerChance = Math.max(0.26, Math.min(0.78, 0.52 + 0.13 * (buyNotices.length - sellNotices.length)));
+  const role = random() < sellerChance ? 'seller' : 'buyer';
+  const roleNotices = role === 'seller' ? buyNotices : sellNotices;
   const interests = [...profile.interests];
-  if (displayedCategories.length && role === 'buyer' && random() < 0.7) {
-    const displayed = pick(displayedCategories, random);
+  if (roleNotices.length && random() < 0.7) {
+    const displayed = pick(roleNotices, random).category;
     if (!interests.includes(displayed)) interests.unshift(displayed);
+  }
+  let sellItems = [...profile.sells];
+  if (role === 'seller' && buyNotices.length && random() < 0.7) {
+    const category = pick(buyNotices, random).category;
+    const profileItems = profile.sells.filter((itemId) => ITEM_DEFINITIONS[itemId]?.category === category);
+    const categoryItems = profileItems.length
+      ? profileItems
+      : Object.entries(ITEM_DEFINITIONS)
+        .filter(([, definition]) => definition.category === category)
+        .map(([itemId]) => itemId);
+    if (categoryItems.length) sellItems = categoryItems;
   }
   const budget = 180 + Math.floor(random() * 420);
   return {
@@ -57,7 +72,7 @@ function makeVisit(profile, day, serial, random, special = false, displayedCateg
     species: profile.species,
     role,
     interests,
-    sellItems: profile.sells,
+    sellItems,
     offerItemIds: [],
     offerCursor: 0,
     special,
@@ -76,7 +91,7 @@ function makeVisit(profile, day, serial, random, special = false, displayedCateg
   };
 }
 
-export function createDailyVisitors({ day, popularity, displayedCategories = [], random = Math.random }) {
+export function createDailyVisitors({ day, popularity, signboardNotices = [], random = Math.random }) {
   // Temporary pacing values for the playable prototype; balance can be tuned after the loop is tested.
   const count = Math.min(8, 3 + Math.floor(Math.max(0, popularity) / 5));
   const specialCount = Math.min(count, SPECIAL_VISITORS.length,
@@ -85,7 +100,7 @@ export function createDailyVisitors({ day, popularity, displayedCategories = [],
   const specialStart = Math.max(0, day - 1);
   for (let index = 0; index < specialCount; index += 1) {
     const profile = SPECIAL_VISITORS[(specialStart + index) % SPECIAL_VISITORS.length];
-    specials.push(makeVisit(profile, day, index + 1, random, true, displayedCategories));
+    specials.push(makeVisit(profile, day, index + 1, random, true, signboardNotices));
   }
 
   const guests = [...specials];
@@ -94,7 +109,7 @@ export function createDailyVisitors({ day, popularity, displayedCategories = [],
     const profile = isOpeningFairy
       ? ORDINARY_VISITORS.find((visitor) => visitor.species === '普通妖精')
       : pick(ORDINARY_VISITORS, random);
-    const guest = makeVisit(profile, day, serial, random, false, displayedCategories);
+    const guest = makeVisit(profile, day, serial, random, false, signboardNotices);
     if (isOpeningFairy) guest.name = '普通妖精·红';
     guests.push(guest);
   }

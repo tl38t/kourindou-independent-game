@@ -1,0 +1,54 @@
+{
+  "actions": {
+    "buy": {
+      "label": "求购",
+      "asset": "action-buy.png"
+    },
+    "sell": {
+      "label": "出售",
+      "asset": "action-sell.png"
+    }
+  },
+  "categories": [
+    {
+      "key": "食物",
+      "label": "食物",
+      "asset": "category-food.png"
+    },
+    {
+      "key": "日用品",
+      "label": "日用品",
+      "asset": "category-daily-goods.png"
+    },
+    {
+      "key": "自然素材",
+      "label": "自然素材",
+      "asset": "category-natural-materials.png"
+    },
+    {
+      "key": "种子",
+      "label": "种子",
+      "asset": "category-seeds.png"
+    },
+    {
+      "key": "书籍",
+      "label": "书籍",
+      "asset": "category-books.png"
+    },
+    {
+      "key": "外界商品",
+      "label": "外界商品",
+      "asset": "category-external-goods.png"
+    },
+    {
+      "key": "机械零件",
+      "label": "机械零件",
+      "asset": "category-machine-parts.png"
+    },
+    {
+      "key": "特殊素材",
+      "label": "特殊素材",
+      "asset": "category-special-materials.png"
+    }
+  ]
+}

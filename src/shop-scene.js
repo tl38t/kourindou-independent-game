@@ -20,7 +20,12 @@ import {
 import { TradeService } from './data/trade-service.js';
 import { SAVE_KEY } from './data/save-storage.js';
 import { createButtonSkin } from './ui/button-skin.js';
-import { renderMobileShop } from './ui/mobile-shop-view.js';
+import {
+  closeSignboardBoard,
+  createSignboardEntry,
+  openSignboardBoard,
+} from './ui/signboard-view.js';
+import { normalizeSignboardNotices } from './data/signboard-notices.js';
 
 const W = 1280;
 const H = 720;
@@ -80,6 +85,19 @@ export class ShopScene extends Phaser.Scene {
   preload() {
     this.load.image('shop-background', assetUrl('kourindou-bg-counter-flush-left.webp'));
     this.load.image('ui-panel-pixel', assetUrl('ui/panel-frame-pixel.webp'));
+    this.load.image('signboard-frame', assetUrl('ui/signboard/notice-board-frame.png'));
+    this.load.image('signboard-action-buy', assetUrl('ui/signboard/action-buy.png'));
+    this.load.image('signboard-action-sell', assetUrl('ui/signboard/action-sell.png'));
+    [
+      ['signboard-category-food', 'category-food.png'],
+      ['signboard-category-daily-goods', 'category-daily-goods.png'],
+      ['signboard-category-natural-materials', 'category-natural-materials.png'],
+      ['signboard-category-seeds', 'category-seeds.png'],
+      ['signboard-category-books', 'category-books.png'],
+      ['signboard-category-external-goods', 'category-external-goods.png'],
+      ['signboard-category-machine-parts', 'category-machine-parts.png'],
+      ['signboard-category-special-materials', 'category-special-materials.png'],
+    ].forEach(([key, file]) => this.load.image(key, assetUrl(`ui/signboard/${file}`)));
     this.load.spritesheet('kourindou-items-1x1', assetUrl('items/footprints/items-1x1.webp'), {
       frameWidth: 64,
       frameHeight: 64,
@@ -141,7 +159,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   create(data = {}) {
-    this.game.canvas.setAttribute('aria-label', '香霖堂经营画面。按 1、2、3 切换土地、工坊和店铺，按 4 打开工坊研究室，按 N 查看夜间行动，按 Esc 返回店铺。');
+    this.game.canvas.setAttribute('aria-label', '香霖堂经营画面。点击窗边看板张贴求购或出售告示。按 1、2、3 切换土地、工坊和店铺，按 4 打开工坊研究室，按 N 查看夜间行动，按 Esc 返回店铺。');
     this.touchMode = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     this.phase = 'prep';
     this.customerState = 'away';
@@ -169,6 +187,9 @@ export class ShopScene extends Phaser.Scene {
     this.pendingOutputs = [];
     this.nightChoice = null;
     this.gardenCrop = null;
+    this.signboardNotices = [null, null];
+    this.openSignboardBoard = (paperIndex = null) => openSignboardBoard(this, paperIndex);
+    this.closeSignboardBoard = () => closeSignboardBoard(this);
     this.saveReady = false;
     if (data.newGame) {
       try { localStorage.removeItem(SAVE_KEY); } catch { /* Continue with fresh in-memory state. */ }
@@ -179,12 +200,13 @@ export class ShopScene extends Phaser.Scene {
       .setDisplaySize(W * SHOP_BACKGROUND_ZOOM, H * SHOP_BACKGROUND_ZOOM)
       .setDepth(0);
     this.shopDimmer = this.add.rectangle(W / 2, H / 2, W, H, 0x06090c, 0.17).setDepth(1);
+    createSignboardEntry(this);
     this.createCustomerCharacter();
 
     this.drawHeader();
-    this.drawAppraisalPanel();
     this.drawConversation();
     this.drawHoverDetails();
+    this.setAppraisalItem(this.appraisalItem || this.stock[0] || null);
     this.drawCounterItem();
     this.drawInventory();
     this.drawTradePanel();
@@ -192,13 +214,6 @@ export class ShopScene extends Phaser.Scene {
     this.createActions();
     this.createRoomNavigation();
     this.createUtilityControls();
-    this.mobileTab = ['workshop', 'research', 'garden'].includes(this.activeRoom) ? this.activeRoom : 'shop';
-    if (this.mobileMode) {
-      // Keep the illustrated room behind the compact touch interface. Existing desktop
-      // controls remain available to the same state code but cannot intercept touches.
-      this.hideDesktopSceneObjects();
-      this.mobileViewReady = true;
-    }
     this.updateState();
     this.bindInput();
     this.saveReady = true;
@@ -206,24 +221,6 @@ export class ShopScene extends Phaser.Scene {
       this.applyRestoredSceneState();
       this.updateState();
     } else this.beginBusinessDay();
-  }
-
-  hideDesktopSceneObjects() {
-    if (!this.mobileMode) return;
-    const keepVisible = new Set([
-      this.shopBackground, this.shopDimmer, this.mobileLayer, this.nightLayer, this.bargainLayer,
-    ]);
-    for (const child of this.children.list) {
-      if (keepVisible.has(child)) continue;
-      child.setVisible(false);
-      child.disableInteractive?.();
-    }
-    this.sellerOfferLayer?.setVisible(false);
-    this.sellerOfferLayer?.setAlpha(0);
-    for (const card of this.sellerOfferCards || []) card.setVisible(false).disableInteractive();
-    for (const card of this.sellerOfferCards || []) card.setAlpha(0);
-    this.saleCounterCard?.setVisible(false).setAlpha(0).disableInteractive?.();
-    this.roomLayer?.setVisible(false);
   }
 
   initializeItems() {
@@ -329,6 +326,7 @@ export class ShopScene extends Phaser.Scene {
       this.activeRoom = ['shop', 'workshop', 'research', 'garden'].includes(saved.activeRoom) ? saved.activeRoom : 'shop';
       this.nightChoice = saved.nightChoice || null;
       this.gardenCrop = saved.gardenCrop || null;
+      this.signboardNotices = normalizeSignboardNotices(saved.signboardNotices);
       this.appraisalItem = store.find(saved.appraisalItemId) || this.customerWatchItem || this.stock?.[0] || null;
       this.activeSaleItem = store.find(saved.activeSaleItemId) || null;
       this.activeSaleOrigin = saved.activeSaleOrigin || null;
@@ -381,6 +379,7 @@ export class ShopScene extends Phaser.Scene {
       saleQuotes: [...this.tradeService.saleQuotes.entries()],
       nightChoice: this.nightChoice,
       gardenCrop: this.gardenCrop,
+      signboardNotices: normalizeSignboardNotices(this.signboardNotices),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot));
@@ -399,7 +398,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   applyRestoredSceneState() {
-    this.renderAppraisalRecord();
+    this.refreshContextDetails();
     this.renderStock();
     if (this.activeRoom === 'workshop') this.renderWorkshopRoom();
     if (this.activeRoom === 'research') this.renderResearchRoom();
@@ -481,10 +480,6 @@ export class ShopScene extends Phaser.Scene {
     }
     if (this.nightLayer) this.nightLayer.destroy(true);
     this.nightLayer = this.add.container(0, 0).setDepth(50);
-    if (this.mobileMode) {
-      this.drawMobileNightActions();
-      return;
-    }
     const overlay = this.add.rectangle(W / 2, H / 2, W, H, 0x070b0f, 0.76).setInteractive();
     this.nightLayer.add(overlay);
     const panel = this.panelSkin(W / 2, H / 2, 640, 380, 1, 1, true);
@@ -538,48 +533,6 @@ export class ShopScene extends Phaser.Scene {
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
     close.on('pointerdown', () => { this.nightLayer?.destroy(true); this.nightLayer = null; });
     this.nightLayer.add([status, closeArt, close]);
-  }
-
-  drawMobileNightActions() {
-    const layer = this.nightLayer;
-    layer.add(this.add.rectangle(W / 2, H / 2, W, H, 0x070b0f, 0.86).setInteractive());
-    layer.add(this.panelSkin(W / 2, H / 2, 1120, 500, 0, 1, true));
-    layer.add(this.add.text(112, 144, '夜间行动', {
-      fontFamily: FONT, fontSize: '30px', color: '#d7caa8', fontStyle: 'bold',
-    }));
-    layer.add(this.add.text(112, 190, '今日来客已接待完毕。选择一项行动后，时间推进到下一天。', {
-      fontFamily: FONT, fontSize: '20px', color: '#a8a798',
-    }));
-    const choices = [
-      { id: 'water', title: '给土地浇水', detail: '照料后院种植地', color: C.mint },
-      { id: 'appraise', title: '夜间鉴定', detail: '记录一件待鉴定物品', color: C.amber },
-      { id: 'dismantle', title: '工坊拆解', detail: '拆解一件旧物并收集素材', color: C.red },
-    ];
-    choices.forEach((choice, index) => {
-      const x = 104 + index * 360;
-      const y = 266;
-      const width = 332;
-      const height = 164;
-      const art = this.buttonSkin(x + width / 2, y + height / 2, width, height, 0);
-      const title = this.add.text(x + width / 2, y + 36, choice.title, {
-        fontFamily: FONT, fontSize: '23px', color: '#e8e0cd', fontStyle: 'bold', align: 'center',
-      }).setOrigin(0.5);
-      const detail = this.add.text(x + width / 2, y + 98, choice.detail, {
-        fontFamily: FONT, fontSize: '17px', color: '#a8a798', align: 'center',
-      }).setOrigin(0.5);
-      const zone = this.add.zone(x, y, width, height).setOrigin(0).setInteractive({ useHandCursor: true });
-      zone.on('pointerover', () => art.setTint(0xffedc8).setAlpha(1));
-      zone.on('pointerout', () => art.setTint(0xffffff).setAlpha(0.9));
-      zone.on('pointerdown', () => this.chooseNightAction(choice));
-      layer.add([art, title, detail, zone]);
-    });
-    const closeArt = this.buttonSkin(640, 507, 260, 70, 0).setAlpha(0.9);
-    const closeText = this.add.text(640, 507, '返回店铺', {
-      fontFamily: FONT, fontSize: '21px', color: '#e8e0cd', fontStyle: 'bold',
-    }).setOrigin(0.5);
-    const close = this.add.zone(510, 472, 260, 70).setOrigin(0).setInteractive({ useHandCursor: true });
-    close.on('pointerdown', () => { this.nightLayer?.destroy(true); this.nightLayer = null; });
-    layer.add([closeArt, closeText, close]);
   }
 
   chooseNightAction(choice) {
@@ -681,53 +634,10 @@ export class ShopScene extends Phaser.Scene {
 
   setAppraisalItem(item) {
     this.appraisalItem = item;
-    this.renderAppraisalRecord();
+    this.refreshContextDetails();
   }
 
-  renderAppraisalRecord() {
-    const item = this.appraisalItem;
-    if (!this.itemState) return;
-    this.appraisalSprite?.destroy();
-    this.appraisalSprite = null;
-    if (!item) {
-      this.appraisalNameText.setText(this.currentGuest?.name || '等待来客');
-      this.appraisalOwnerText.setText(this.currentGuest?.species || '香霖堂');
-      this.itemState.setText(this.currentGuest ? (this.currentGuest.role === 'seller' ? '准备出售物品' : '正在寻找商品') : '商品与来客会显示在这里');
-      this.appraisalIconGraphics.clear();
-      this.appraisalIconGraphics.fillStyle(0x2a1e19, 1).fillRect(42, 164, 108, 108);
-      this.appraisalIconGraphics.lineStyle(1, 0x8d6948, 1).strokeRect(42, 164, 108, 108);
-      this.updateGuestRecord();
-      this.refreshHoverDetail();
-      return;
-    }
-    const definition = this.itemDefinition(item);
-    this.appraisalNameText.setText(definition.name);
-    this.appraisalOwnerText.setText(item.owner === ITEM_OWNER.PLAYER ? '香霖堂'
-      : this.currentGuest?.name || '来店顾客');
-    this.appraisalIconGraphics.clear();
-    this.appraisalIconGraphics.fillStyle(0x2a1e19, 1).fillRect(42, 164, 108, 108);
-    this.appraisalIconGraphics.lineStyle(1, 0x8d6948, 1).strokeRect(42, 164, 108, 108);
-    this.addItemArtwork(this, definition, 96, 218, 86, 16);
-
-    const appraisalResult = item.appraisal.status === 'appraised'
-      ? `${item.appraisal.authenticity === 'authentic' ? '真品' : '已鉴定'}${item.appraisal.notes.length ? ` · ${item.appraisal.notes.join(' · ')}` : ''}`
-      : null;
-    const stateLabel = this.isSaleQuoted(item) ? '议价中' : ({
-      [ITEM_STATE.CUSTOMER_HELD]: '来客带来',
-      [ITEM_STATE.PENDING_PURCHASE]: '待收购',
-      [ITEM_STATE.PLAYER_INVENTORY]: '库存',
-      [ITEM_STATE.APPRAISING]: '鉴定中',
-      [ITEM_STATE.RESEARCHING]: '研究中',
-      [ITEM_STATE.DISMANTLING]: '拆解中',
-      [ITEM_STATE.WORKSHOP_OUTPUT]: '工坊待领取',
-      [ITEM_STATE.PLANTED]: '种植中',
-      [ITEM_STATE.SOLD]: '已出售',
-      [ITEM_STATE.DISASSEMBLED]: '已消耗',
-      [ITEM_STATE.RETURNED]: '已退还',
-    }[item.state] || '状态未知');
-    this.itemState.setFontSize('11px').setText(`${definition.category} · ${definition.baseValue}文 · ${stateLabel}`).setColor(
-      [ITEM_STATE.SOLD, ITEM_STATE.DISASSEMBLED].includes(item.state) ? '#a5cbb6' : '#e2b86f',
-    );
+  refreshContextDetails() {
     this.updateGuestRecord();
     this.refreshHoverDetail();
   }
@@ -1039,9 +949,9 @@ export class ShopScene extends Phaser.Scene {
           && item.state === ITEM_STATE.PLAYER_INVENTORY && !this.isSaleQuoted(item));
         if (!sample) return;
         this.itemStore.transition(sample, ITEM_STATE.RESEARCHING, { expectedState: ITEM_STATE.PLAYER_INVENTORY });
-        if (this.appraisalItem === sample) this.renderAppraisalRecord();
+        if (this.appraisalItem === sample) this.refreshContextDetails();
         this.itemStore.transition(sample, ITEM_STATE.PLAYER_INVENTORY, { expectedState: ITEM_STATE.RESEARCHING });
-        if (this.appraisalItem === sample) this.renderAppraisalRecord();
+        if (this.appraisalItem === sample) this.refreshContextDetails();
         this.researchComplete = true;
         this.insight += 1;
         this.renderResearchRoom();
@@ -1061,7 +971,7 @@ export class ShopScene extends Phaser.Scene {
     if (this.furnaceBusy) return false;
     try {
       this.itemStore.transition(input, ITEM_STATE.DISMANTLING, { expectedState: ITEM_STATE.PLAYER_INVENTORY });
-      if (this.appraisalItem === input) this.renderAppraisalRecord();
+      if (this.appraisalItem === input) this.refreshContextDetails();
     } catch {
       this.showToast('物品状态已变化 · 无法开始拆解', 1800);
       return false;
@@ -1091,7 +1001,7 @@ export class ShopScene extends Phaser.Scene {
         expectedState: ITEM_STATE.DISMANTLING,
         owner: null,
       });
-      if (this.appraisalItem === dismantledItem) this.renderAppraisalRecord();
+      if (this.appraisalItem === dismantledItem) this.refreshContextDetails();
       this.activeDismantlingItemId = null;
       const outputIds = [...(ITEM_DEFINITIONS[dismantledItem.definitionId]?.dismantleOutput || [])];
       if (this.researchComplete && outputIds.includes('salvagedGear') && !outputIds.includes('precisionSpring')) outputIds.push('precisionSpring');
@@ -1130,24 +1040,6 @@ export class ShopScene extends Phaser.Scene {
     }
     if (stored) this.renderStock();
     return stored;
-  }
-
-  drawAppraisalPanel() {
-    this.panel(24, 91, 296, 278, 0x151a1d, 0.94);
-    this.text(42, 106, '来客与商品', 20, C.paper, { fontStyle: 'bold' });
-    this.guestRecordText = this.text(42, 136, '店内交易记录', 13, C.muted);
-
-    this.appraisalIconGraphics = this.add.graphics().setDepth(15);
-    this.appraisalNameText = this.text(166, 169, '等待来客', 21, C.text, { fontStyle: 'bold' });
-    this.text(166, 202, '持有人', 12, C.muted);
-    this.appraisalOwnerText = this.text(166, 220, '香霖堂', 15, C.text);
-    this.itemState = this.text(166, 247, '商品与来客会显示在这里', 12, C.amber);
-
-    const rule = this.add.graphics().setDepth(14);
-    rule.lineStyle(1, 0x535b58, 0.85).lineBetween(42, 291, 301, 291);
-    this.guestDetailText = this.text(42, 304, '收购、库存管理与零售构成每日经营循环。', 13, C.text, { wordWrap: { width: 260 } });
-    this.youkiText = this.text(42, 341, '', 12, C.muted);
-    this.setAppraisalItem(this.appraisalItem || this.stock[0] || null);
   }
 
   drawConversation() {
@@ -1481,7 +1373,11 @@ export class ShopScene extends Phaser.Scene {
 
   openShop() {
     if (this.phase !== 'prep') return;
-    this.visitorQueue = createDailyVisitors({ day: this.day, popularity: this.popularity });
+    this.visitorQueue = createDailyVisitors({
+      day: this.day,
+      popularity: this.popularity,
+      signboardNotices: normalizeSignboardNotices(this.signboardNotices).filter(Boolean),
+    });
     this.visitorsToday = this.visitorQueue.length;
     this.visitorsServed = 0;
     this.currentGuest = null;
@@ -1551,13 +1447,6 @@ export class ShopScene extends Phaser.Scene {
     this.dialogueNameText?.setText(this.currentGuest.name);
     this.guestDetailHint?.setText(this.touchMode ? '触碰查看来客详情' : '来客详情 · 悬停').setVisible(true);
     this.guestInfoZone?.setVisible(true);
-    if (this.guestRecordText) this.guestRecordText.setText(`${this.currentGuest.special ? '特别来访' : this.currentGuest.species} · ${this.currentGuest.role === 'seller' ? '出售物品' : '购买商品'}`);
-    if (this.guestDetailText) this.guestDetailText.setText(this.currentGuest.role === 'seller'
-      ? `${this.currentGuest.name}带来 ${this.sellerOfferItems.length} 件商品。${this.customerWatchItem ? `当前查看：${this.itemName(this.customerWatchItem)}。` : ''}`
-      : `兴趣：${this.currentGuest.interests.join('、')}\n预算：${this.currentGuest.remainingBudget ?? this.currentGuest.budget} 文`);
-    const visibleYouki = this.appraisalItem?.youkiLevel || this.customerWatchItem?.youkiLevel || 0;
-    if (this.youkiText) this.youkiText.setText(this.currentGuest.canSeeYouki && visibleYouki
-      ? `来客察觉到物品上有 ${visibleYouki} 道紫色妖力纹路。` : '');
     if (this.hoverDetail?.type === 'guest') this.refreshHoverDetail();
   }
 
@@ -1606,7 +1495,7 @@ export class ShopScene extends Phaser.Scene {
       }
       this.sellerOfferItems = [];
       this.currentGuest.offerItemIds = [];
-      if (this.appraisalItem?.state === ITEM_STATE.RETURNED) this.renderAppraisalRecord();
+      if (this.appraisalItem?.state === ITEM_STATE.RETURNED) this.refreshContextDetails();
     }
     this.customerState = 'departing';
     this.stopCustomerIdle();
@@ -1742,7 +1631,6 @@ export class ShopScene extends Phaser.Scene {
     this.sellerOfferLayer.setVisible(outstanding.length > 0);
     this.customerWatchItem = preparedItem || this.customerWatch?.getData('sellerOfferItem') || null;
     if (this.phase === 'presented' && this.customerWatchItem) this.setAppraisalItem(this.customerWatchItem);
-    if (this.mobileMode) this.hideSellerOfferCards();
   }
 
   drawInventory() {
@@ -1990,15 +1878,25 @@ export class ShopScene extends Phaser.Scene {
     const footprint = this.getFootprint(item);
     const step = this.gridStep(grid);
     const overlay = this.add.graphics();
-    overlay.fillStyle(0xf0d79b, dragging ? 0.24 : 0.14);
-    overlay.lineStyle(dragging ? 2 : 1, dragging ? 0xffe8b7 : 0xe0c184, dragging ? 1 : 0.86);
+    const occupied = new Set(footprint.cells.map(([column, row]) => `${column},${row}`));
+    overlay.fillStyle(0xf0d79b, dragging ? 0.24 : 0.12);
     for (const [column, row] of footprint.cells) {
       const x = column * step.x;
       const y = row * step.y;
       overlay.fillRect(x + 1, y + 1, grid.cellWidth - 2, grid.cellHeight - 2);
-      overlay.strokeRect(x + 1.5, y + 1.5, grid.cellWidth - 3, grid.cellHeight - 3);
     }
-    card.add(overlay);
+    overlay.lineStyle(dragging ? 2 : 1, dragging ? 0xffe8b7 : 0xe0c184, dragging ? 1 : 0.82);
+    for (const [column, row] of footprint.cells) {
+      const left = column * step.x + 1.5;
+      const top = row * step.y + 1.5;
+      const right = column * step.x + grid.cellWidth - 1.5;
+      const bottom = row * step.y + grid.cellHeight - 1.5;
+      if (!occupied.has(`${column},${row - 1}`)) overlay.lineBetween(left, top, right, top);
+      if (!occupied.has(`${column + 1},${row}`)) overlay.lineBetween(right, top, right, bottom);
+      if (!occupied.has(`${column},${row + 1}`)) overlay.lineBetween(left, bottom, right, bottom);
+      if (!occupied.has(`${column - 1},${row}`)) overlay.lineBetween(left, top, left, bottom);
+    }
+    card.addAt(overlay, 0);
     card.setData('hoverHighlight', overlay);
   }
 
@@ -2409,7 +2307,6 @@ export class ShopScene extends Phaser.Scene {
         .setFlipX(Boolean(bounds.flipX))
         .setDepth(depth);
       if (target !== this) target.add(image);
-      else this.appraisalSprite = image;
       return image;
     }
     const icon = this.add.graphics().setDepth(depth);
@@ -2418,7 +2315,6 @@ export class ShopScene extends Phaser.Scene {
     this.drawInventoryIcon(icon, definition.icon, x, y);
     icon.setScale(scale).setPosition(x * (1 - scale), y * (1 - scale));
     if (target !== this) target.add(icon);
-    else this.appraisalSprite = icon;
     return icon;
   }
 
@@ -2427,6 +2323,10 @@ export class ShopScene extends Phaser.Scene {
     this.input.keyboard.on('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        if (this.signboardModalLayer) {
+          this.closeSignboardBoard();
+          return;
+        }
         if (this.bargainLayer) {
           this.closeBargainMenu();
           return;
@@ -2573,7 +2473,7 @@ export class ShopScene extends Phaser.Scene {
       }
       this.popularity += 1;
       this.cashText.setText(`${this.tradeService.balance.toLocaleString('zh-CN')} 文`);
-      this.renderAppraisalRecord();
+      this.refreshContextDetails();
       this.renderStock();
       this.hideSellerOfferCards();
       this.renderVisitorHeader();
@@ -2710,10 +2610,6 @@ export class ShopScene extends Phaser.Scene {
     const steps = ECONOMY.bargainSteps;
     const odds = ECONOMY.bargainAcceptance.map((chance) => Math.round(chance * 100));
     this.bargainLayer = this.add.container(0, 0).setDepth(60);
-    if (this.mobileMode) {
-      this.drawMobileBargainMenu(item, isBuyer, steps, odds);
-      return;
-    }
     this.bargainLayer.add(this.add.rectangle(W / 2, H / 2, W, H, 0x070a0d, 0.79).setInteractive());
     this.bargainLayer.add(this.panelSkin(W / 2, H / 2, 660, 324, 0, 1, true));
     this.bargainLayer.add(this.add.text(350, 235, '议价幅度', {
@@ -2756,54 +2652,6 @@ export class ShopScene extends Phaser.Scene {
     const closeZone = this.add.zone(894, 224, 72, 34).setOrigin(0).setInteractive({ useHandCursor: true });
     closeZone.on('pointerdown', () => this.closeBargainMenu());
     this.bargainLayer.add([closeArt, closeText, closeZone]);
-  }
-
-  drawMobileBargainMenu(item, isBuyer, steps, odds) {
-    const layer = this.bargainLayer;
-    layer.add(this.add.rectangle(W / 2, H / 2, W, H, 0x070a0d, 0.86).setInteractive());
-    layer.add(this.panelSkin(W / 2, H / 2, 1120, 500, 0, 1, true));
-    layer.add(this.add.text(112, 143, '议价幅度', {
-      fontFamily: FONT, fontSize: '30px', color: '#d7caa8', fontStyle: 'bold',
-    }));
-    layer.add(this.add.text(112, 193, isBuyer
-      ? `提高售价 · 当前 ${this.currentTradePrice} 文 · 剩余预算 ${this.currentGuest.remainingBudget ?? this.currentGuest.budget} 文`
-      : `降低收购价 · 当前 ${this.currentTradePrice} 文`,
-    { fontFamily: FONT, fontSize: '20px', color: '#a8a798' }));
-    steps.forEach((percent, index) => {
-      const proposed = Math.max(1, Math.round(this.currentTradePrice * (isBuyer ? 1 + percent / 100 : 1 - percent / 100)));
-      const overBudget = isBuyer && proposed > (this.currentGuest.remainingBudget ?? this.currentGuest.budget);
-      const acceptedPercent = overBudget || !this.currentGuest.acceptsBargain ? 0 : odds[index];
-      const x = 104 + index * 360;
-      const y = 274;
-      const width = 332;
-      const height = 154;
-      const art = this.buttonSkin(x + width / 2, y + height / 2, width, height, 0)
-        .setAlpha(overBudget ? 0.42 : 0.92);
-      const title = this.add.text(x + width / 2, y + 22, `${isBuyer ? '+' : '−'}${percent}%`, {
-        fontFamily: FONT, fontSize: '26px', color: overBudget ? '#999b94' : '#e8e0cd', fontStyle: 'bold',
-      }).setOrigin(0.5, 0);
-      const price = this.add.text(x + width / 2, y + 66, `${proposed} 文`, {
-        fontFamily: FONT, fontSize: '20px', color: overBudget ? '#999b94' : '#e2b86f',
-      }).setOrigin(0.5, 0);
-      const probability = this.add.text(x + width / 2, y + 110, overBudget ? '超出预算' : `接受率 ${acceptedPercent}%`, {
-        fontFamily: FONT, fontSize: '17px', color: acceptedPercent ? '#a5cbb6' : '#c98270',
-      }).setOrigin(0.5, 0);
-      const zone = this.add.zone(x, y, width, height).setOrigin(0);
-      if (!overBudget) {
-        zone.setInteractive({ useHandCursor: true });
-        zone.on('pointerover', () => art.setTint(0xffedc5).setAlpha(1));
-        zone.on('pointerout', () => art.setTint(0xffffff).setAlpha(0.92));
-        zone.on('pointerdown', () => this.submitBargain(percent, index, proposed, overBudget, item));
-      }
-      layer.add([art, title, price, probability, zone]);
-    });
-    const closeArt = this.buttonSkin(640, 507, 260, 70, 0).setAlpha(0.9);
-    const closeText = this.add.text(640, 507, '返回', {
-      fontFamily: FONT, fontSize: '21px', color: '#e8e0cd', fontStyle: 'bold',
-    }).setOrigin(0.5);
-    const closeZone = this.add.zone(510, 472, 260, 70).setOrigin(0).setInteractive({ useHandCursor: true });
-    closeZone.on('pointerdown', () => this.closeBargainMenu());
-    layer.add([closeArt, closeText, closeZone]);
   }
 
   submitBargain(percent, index, proposed, overBudget, item) {
@@ -2897,10 +2745,6 @@ export class ShopScene extends Phaser.Scene {
     const live = document.getElementById('game-status');
     if (live) live.textContent = this.describeState();
     this.saveGameState();
-    if (this.mobileMode && this.mobileViewReady) {
-      this.hideDesktopSceneObjects();
-      renderMobileShop(this);
-    }
   }
 
   describeState() {
@@ -2947,16 +2791,6 @@ export class ShopScene extends Phaser.Scene {
     this.toastArt.setAlpha(1);
     this.tweens.killTweensOf([this.toastArt, this.toastText]);
     this.tweens.add({ targets: [this.toastArt, this.toastText], alpha: 0, delay: duration, duration: 260, ease: 'Linear' });
-    if (this.mobileMode && this.mobileViewReady) {
-      this.mobileToastMessage = message;
-      this.mobileToastTimer?.remove(false);
-      this.mobileToastTimer = this.time.delayedCall(duration + 260, () => {
-        this.mobileToastMessage = null;
-        renderMobileShop(this);
-      });
-      this.hideDesktopSceneObjects();
-      renderMobileShop(this);
-    }
   }
 
   bindInput() {
