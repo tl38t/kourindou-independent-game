@@ -60,6 +60,27 @@ body {
   text-align: center;
 }
 
+.fullscreen-toggle {
+  position: fixed;
+  top: 50%;
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 20;
+  display: none;
+  min-width: 82px;
+  min-height: 44px;
+  place-items: center;
+  padding: 0 12px;
+  color: #f0dfbb;
+  font: 600 14px/1 "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  background: rgb(25 20 17 / 88%);
+  border: 1px solid #9a794b;
+  box-shadow: inset 0 0 0 3px rgb(87 63 39 / 62%);
+  transform: translateY(-50%);
+  touch-action: manipulation;
+}
+
+.fullscreen-toggle[hidden] { display: none; }
+
 .orientation-hint { display: none; }
 
 .orientation-card {
@@ -136,8 +157,10 @@ body {
 }
 
 @media (orientation: landscape) and (max-width: 959px),
-       (orientation: landscape) and (max-height: 539px) {
+       (orientation: landscape) and (max-height: 539px),
+       (orientation: landscape) and (pointer: coarse) {
   body { grid-template-rows: 1fr; }
+  .fullscreen-toggle:not([hidden]) { display: grid; }
   .game-shell {
     width: 100vw;
     height: 100dvh;

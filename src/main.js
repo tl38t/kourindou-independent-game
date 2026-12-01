@@ -31,4 +31,31 @@ game.canvas.setAttribute('aria-label', '香霖堂奇货录主菜单。可继续�
 game.canvas.setAttribute('role', 'application');
 game.canvas.setAttribute('tabindex', '0');
 
+const fullscreenButton = document.getElementById('fullscreen-toggle');
+const updateFullscreenButton = () => {
+  if (!fullscreenButton) return;
+  const isFullscreen = Boolean(document.fullscreenElement);
+  const label = isFullscreen ? '退出全屏' : '进入全屏';
+  fullscreenButton.textContent = isFullscreen ? '退出全屏' : '⛶ 全屏';
+  fullscreenButton.setAttribute('aria-label', label);
+  fullscreenButton.title = label;
+};
+
+if (fullscreenButton) {
+  if (!document.fullscreenEnabled || !document.documentElement.requestFullscreen) {
+    fullscreenButton.hidden = true;
+  } else {
+    fullscreenButton.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      } catch {
+        fullscreenButton.title = '此浏览器未允许全屏';
+      }
+    });
+    document.addEventListener('fullscreenchange', updateFullscreenButton);
+    updateFullscreenButton();
+  }
+}
+
 window.addEventListener('beforeunload', () => game.destroy(true));
