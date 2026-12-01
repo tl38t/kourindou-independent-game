@@ -184,6 +184,7 @@ export class ShopScene extends Phaser.Scene {
     this.drawHeader();
     this.drawAppraisalPanel();
     this.drawConversation();
+    this.drawHoverDetails();
     this.drawCounterItem();
     this.drawInventory();
     this.drawTradePanel();
@@ -696,6 +697,7 @@ export class ShopScene extends Phaser.Scene {
       this.appraisalIconGraphics.fillStyle(0x2a1e19, 1).fillRect(42, 164, 108, 108);
       this.appraisalIconGraphics.lineStyle(1, 0x8d6948, 1).strokeRect(42, 164, 108, 108);
       this.updateGuestRecord();
+      this.refreshHoverDetail();
       return;
     }
     const definition = this.itemDefinition(item);
@@ -727,6 +729,7 @@ export class ShopScene extends Phaser.Scene {
       [ITEM_STATE.SOLD, ITEM_STATE.DISASSEMBLED].includes(item.state) ? '#a5cbb6' : '#e2b86f',
     );
     this.updateGuestRecord();
+    this.refreshHoverDetail();
   }
 
   text(x, y, value, size = 18, color = C.text, extra = {}) {
@@ -810,6 +813,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   setRoom(room) {
+    this.hideHoverDetail();
     this.activeRoom = room;
     this.roomLayer.setVisible(room !== 'shop');
     if (room === 'shop') this.roomLayer.removeAll(true);
@@ -1150,6 +1154,141 @@ export class ShopScene extends Phaser.Scene {
     this.panel(388, 74, 490, 74, 0x10161a, 0.94);
     this.dialogueNameText = this.text(408, 85, '来客', 13, C.amber);
     this.dialogueText = this.text(408, 107, '门口传来脚步声，客人正走进店里……', 15, C.text);
+    this.guestDetailHint = this.text(858, 85, this.touchMode ? '触碰查看来客详情' : '来客详情 · 悬停', 11, C.muted)
+      .setOrigin(1, 0).setVisible(false);
+    this.guestInfoZone = this.add.zone(388, 74, 490, 74).setOrigin(0).setDepth(21)
+      .setInteractive({ useHandCursor: false });
+    this.guestInfoZone.on('pointerover', (pointer) => this.showGuestHoverDetail(pointer, this.guestInfoZone));
+    this.guestInfoZone.on('pointermove', (pointer) => this.moveHoverDetail(pointer, this.guestInfoZone));
+    this.guestInfoZone.on('pointerdown', (pointer) => {
+      if (pointer.wasTouch) this.showGuestHoverDetail(pointer, this.guestInfoZone, true);
+    });
+    this.guestInfoZone.on('pointerout', () => {
+      if (!this.hoverDetail?.pinned) this.hideHoverDetail(this.guestInfoZone);
+    });
+  }
+
+  drawHoverDetails() {
+    const container = this.add.container(0, 0).setDepth(70).setVisible(false);
+    const panel = this.add.nineslice(0, 0, 'ui-panel-pixel', undefined, 320, 184, 24, 24, 24, 24)
+      .setOrigin(0).setAlpha(0.98);
+    const title = this.add.text(32, 27, '', {
+      fontFamily: FONT, fontSize: '17px', color: '#d7caa8', fontStyle: 'bold',
+    }).setOrigin(0);
+    const body = this.add.text(32, 58, '', {
+      fontFamily: FONT, fontSize: '12px', color: '#e8e0cd', lineSpacing: 3,
+      wordWrap: { width: 256 },
+    }).setOrigin(0);
+    container.add([panel, title, body]);
+    this.hoverDetail = {
+      container, title, body, width: 320, height: 184,
+      source: null, type: null, item: null, pointer: null, pinned: false,
+    };
+  }
+
+  showItemHoverDetail(item, pointer, source, pinned = false) {
+    if (!item || !this.hoverDetail) return;
+    const definition = this.itemDefinition(item);
+    const stateLabel = this.isSaleQuoted(item) ? '议价中' : ({
+      [ITEM_STATE.CUSTOMER_HELD]: '来客带来',
+      [ITEM_STATE.PENDING_PURCHASE]: '待收购',
+      [ITEM_STATE.PLAYER_INVENTORY]: '库存',
+      [ITEM_STATE.DISPLAY_CASE]: '陈列中',
+      [ITEM_STATE.APPRAISING]: '鉴定中',
+      [ITEM_STATE.RESEARCHING]: '研究中',
+      [ITEM_STATE.DISMANTLING]: '拆解中',
+      [ITEM_STATE.WORKSHOP_OUTPUT]: '工坊待领取',
+      [ITEM_STATE.PLANTED]: '种植中',
+      [ITEM_STATE.SOLD]: '已出售',
+      [ITEM_STATE.DISASSEMBLED]: '已消耗',
+      [ITEM_STATE.RETURNED]: '已退还',
+    }[item.state] || '状态未知');
+    const lines = [
+      `持有人：${item.owner === ITEM_OWNER.PLAYER ? '香霖堂' : this.currentGuest?.name || '来店顾客'} · ${stateLabel}`,
+      `${definition.category} · 估值 ${definition.baseValue} 文`,
+      definition.description,
+    ];
+    if (item.youkiLevel > 0) lines.push(`附着妖力：${item.youkiLevel} 纹`);
+    if (item.appraisal?.status === 'appraised') {
+      const notes = item.appraisal.notes?.length ? ` · ${item.appraisal.notes.join(' · ')}` : '';
+      lines.push(`鉴定：${item.appraisal.authenticity === 'authentic' ? '真品' : '已鉴定'}${notes}`);
+    }
+    Object.assign(this.hoverDetail, { type: 'item', item, source, pointer, pinned });
+    this.hoverDetail.title.setText(definition.name);
+    this.hoverDetail.body.setText(lines.join('\n'));
+    this.hoverDetail.container.setVisible(true);
+    this.positionHoverDetail(pointer);
+  }
+
+  showGuestHoverDetail(pointer, source, pinned = false) {
+    const guest = this.currentGuest;
+    if (!guest || !this.hoverDetail) return;
+    const role = guest.role === 'seller' ? '出售物品' : '购买商品';
+    const lines = [`${guest.special ? '特别来访' : guest.species} · ${role}`];
+    if (guest.role === 'seller') {
+      const currentItem = this.customerWatchItem;
+      lines.push(`带来 ${this.sellerOfferItems.length} 件商品${currentItem
+        ? ` · 当前议价：${this.itemName(currentItem)} ${this.currentTradePrice ?? this.itemDefinition(currentItem).baseValue} 文`
+        : ''}`);
+    } else {
+      lines.push(`兴趣：${guest.interests.join('、')}`);
+      lines.push(`剩余预算：${guest.remainingBudget ?? guest.budget} 文`);
+    }
+    if (guest.canSeeYouki) lines.push('能察觉附着在商品上的妖力。');
+    Object.assign(this.hoverDetail, { type: 'guest', item: null, source, pointer, pinned });
+    this.hoverDetail.title.setText(guest.name);
+    this.hoverDetail.body.setText(lines.join('\n'));
+    this.hoverDetail.container.setVisible(true);
+    this.positionHoverDetail(pointer);
+  }
+
+  moveHoverDetail(pointer, source) {
+    if (!this.hoverDetail?.container.visible || this.hoverDetail.source !== source) return;
+    this.hoverDetail.pointer = pointer;
+    this.positionHoverDetail(pointer);
+  }
+
+  positionHoverDetail(pointer) {
+    const detail = this.hoverDetail;
+    if (!pointer || !detail) return;
+    if (detail.type === 'guest') {
+      detail.container.setPosition(24, 82);
+      return;
+    }
+    const bounds = detail.source?.active ? detail.source.getBounds?.() : null;
+    const pointerX = pointer.worldX ?? pointer.x;
+    const pointerY = pointer.worldY ?? pointer.y;
+    const anchorX = bounds ? bounds.x + bounds.width / 2 : pointerX;
+    const anchorY = bounds ? bounds.y : pointerY;
+    const x = Phaser.Math.Clamp(anchorX - detail.width / 2, 12, W - detail.width - 12);
+    let y = anchorY - detail.height - 8;
+    if (y < 72) {
+      y = bounds
+        ? Phaser.Math.Clamp(bounds.y + bounds.height + 8, 72, H - detail.height - 12)
+        : Phaser.Math.Clamp(pointerY + 8, 72, H - detail.height - 12);
+    }
+    detail.container.setPosition(x, y);
+  }
+
+  refreshHoverDetail() {
+    const detail = this.hoverDetail;
+    if (!detail?.container.visible || !detail.pointer) return;
+    if (detail.type === 'item') {
+      this.showItemHoverDetail(detail.item, detail.pointer, detail.source, detail.pinned);
+    } else if (detail.type === 'guest') {
+      this.showGuestHoverDetail(detail.pointer, detail.source, detail.pinned);
+    }
+  }
+
+  hideHoverDetail(source = null) {
+    const detail = this.hoverDetail;
+    if (!detail || (source && detail.source !== source)) return;
+    detail.container.setVisible(false);
+    detail.type = null;
+    detail.item = null;
+    detail.source = null;
+    detail.pointer = null;
+    detail.pinned = false;
   }
 
   createCustomerCharacter() {
@@ -1403,8 +1542,15 @@ export class ShopScene extends Phaser.Scene {
   }
 
   updateGuestRecord() {
-    if (!this.currentGuest) return;
+    if (!this.currentGuest) {
+      this.guestDetailHint?.setVisible(false);
+      this.guestInfoZone?.setVisible(false);
+      if (this.hoverDetail?.type === 'guest') this.hideHoverDetail();
+      return;
+    }
     this.dialogueNameText?.setText(this.currentGuest.name);
+    this.guestDetailHint?.setText(this.touchMode ? '触碰查看来客详情' : '来客详情 · 悬停').setVisible(true);
+    this.guestInfoZone?.setVisible(true);
     if (this.guestRecordText) this.guestRecordText.setText(`${this.currentGuest.special ? '特别来访' : this.currentGuest.species} · ${this.currentGuest.role === 'seller' ? '出售物品' : '购买商品'}`);
     if (this.guestDetailText) this.guestDetailText.setText(this.currentGuest.role === 'seller'
       ? `${this.currentGuest.name}带来 ${this.sellerOfferItems.length} 件商品。${this.customerWatchItem ? `当前查看：${this.itemName(this.customerWatchItem)}。` : ''}`
@@ -1412,6 +1558,7 @@ export class ShopScene extends Phaser.Scene {
     const visibleYouki = this.appraisalItem?.youkiLevel || this.customerWatchItem?.youkiLevel || 0;
     if (this.youkiText) this.youkiText.setText(this.currentGuest.canSeeYouki && visibleYouki
       ? `来客察觉到物品上有 ${visibleYouki} 道紫色妖力纹路。` : '');
+    if (this.hoverDetail?.type === 'guest') this.refreshHoverDetail();
   }
 
   refreshTradeQuoteDisplay(item) {
@@ -1528,6 +1675,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   hideSellerOfferCards() {
+    if (this.hoverDetail?.source && this.sellerOfferCards?.includes(this.hoverDetail.source)) this.hideHoverDetail();
     this.sellerOfferLayer?.setVisible(false);
     for (const card of this.sellerOfferCards || []) {
       card.setVisible(false).setActive(false).disableInteractive();
@@ -1576,6 +1724,14 @@ export class ShopScene extends Phaser.Scene {
         .setData('itemInstanceId', item.instanceId)
         .setData('origin', { x, y });
       card.setInteractive(this.containerHitArea(138, 72), Phaser.Geom.Rectangle.Contains);
+      card.on('pointerover', (pointer) => this.showItemHoverDetail(item, pointer, card));
+      card.on('pointermove', (pointer) => this.moveHoverDetail(pointer, card));
+      card.on('pointerdown', (pointer) => {
+        if (pointer.wasTouch) this.showItemHoverDetail(item, pointer, card, true);
+      });
+      card.on('pointerout', () => {
+        if (!this.hoverDetail?.pinned) this.hideHoverDetail(card);
+      });
       if (!isPrepared && this.phase === 'presented') this.input.setDraggable(card);
       else card.disableInteractive();
       this.sellerOfferLayer.add(card);
@@ -1592,7 +1748,8 @@ export class ShopScene extends Phaser.Scene {
   drawInventory() {
     this.panel(24, STORAGE_PANEL_Y, 930, H - STORAGE_PANEL_Y, 0x10161b, 0.97);
     this.text(42, 478, '储物柜 · 网格库存', 17, C.paper, { fontStyle: 'bold' });
-    this.text(260, 482, '拖放整理 · 滚轮旋转 / 中键翻面 · 放不下自动退回', 11, C.muted);
+    this.text(260, 482, this.touchMode ? '触碰查看详情 · 按住拖动整理'
+      : '拖放整理 · 滚轮旋转 / 中键翻面 · 放不下自动退回', 11, C.muted);
     this.stockCapacityText = this.text(938, 482, '', 11, C.amber, { align: 'right' }).setOrigin(1, 0);
     this.drawGridSurface(STOCK_GRID);
     this.stockCards = [];
@@ -1600,6 +1757,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   renderStock() {
+    this.hideHoverDetail();
     for (const card of this.stockCards || []) card.destroy();
     this.stockCards = [];
     for (const item of this.stock) {
@@ -1759,8 +1917,19 @@ export class ShopScene extends Phaser.Scene {
       zone, column: item.column, row: item.row,
       rotation: item.rotation || 0, flipped: Boolean(item.flipped),
     });
-    card.on('pointerover', () => this.setItemCardHover(card, true));
-    card.on('pointerout', () => this.setItemCardHover(card, false));
+    card.on('pointerover', (pointer) => {
+      this.setItemCardHover(card, true);
+      this.showItemHoverDetail(item, pointer, card);
+    });
+    card.on('pointermove', (pointer) => this.moveHoverDetail(pointer, card));
+    card.on('pointerdown', (pointer) => {
+      this.setAppraisalItem(item);
+      if (pointer.wasTouch) this.showItemHoverDetail(item, pointer, card, true);
+    });
+    card.on('pointerout', () => {
+      this.setItemCardHover(card, false);
+      if (!this.hoverDetail?.pinned) this.hideHoverDetail(card);
+    });
     if (card.input) card.input.cursor = 'grab';
     this.input.setDraggable(card);
     return card;
@@ -1801,7 +1970,6 @@ export class ShopScene extends Phaser.Scene {
 
     card.setSize(width, height)
       .setInteractive(this.containerHitArea(width, height), Phaser.Geom.Rectangle.Contains);
-    card.on('pointerdown', () => this.setAppraisalItem(item));
   }
 
   setItemCardHover(card, hovered) {
@@ -2695,6 +2863,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   updateState() {
+    this.updateGuestRecord();
     this.updateDayButton();
     for (const button of this.actionButtons) {
       if (button.id === 'bargain') button.enabled = ['prepared', 'sellPrepared'].includes(this.phase) && !this.bargainUsed;
@@ -2794,6 +2963,7 @@ export class ShopScene extends Phaser.Scene {
     this.input.keyboard.enabled = true;
     this.input.setDefaultCursor('default');
     this.input.on('dragstart', (_pointer, gameObject) => {
+      this.hideHoverDetail();
       if (gameObject.getData('sellerOfferCard')) {
         if (this.phase !== 'presented' || this.currentGuest?.role !== 'seller') return;
         this.customerWatchItem = gameObject.getData('sellerOfferItem');
@@ -2815,7 +2985,9 @@ export class ShopScene extends Phaser.Scene {
     this.input.on('wheel', (_pointer, _objects, _deltaX, deltaY) => {
       if (this.draggingItem && deltaY !== 0) this.rotateDraggedItem(deltaY > 0 ? 1 : -1);
     });
-    this.input.on('pointerdown', (pointer) => {
+    this.input.on('pointerdown', (pointer, currentlyOver = []) => {
+      if (pointer.wasTouch && this.hoverDetail?.pinned
+        && !currentlyOver.includes(this.hoverDetail.source)) this.hideHoverDetail();
       if (this.draggingItem && pointer.middleButtonDown()) this.flipDraggedItem();
     });
     this.input.on('dragend', (pointer, gameObject) => {
