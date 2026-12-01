@@ -78,66 +78,66 @@ export class ShopScene extends Phaser.Scene {
   }
 
   preload() {
-    this.load.image('shop-background', assetUrl('kourindou-bg-counter-flush-left.png'));
-    this.load.image('ui-panel-pixel', assetUrl('ui/panel-frame-pixel.png'));
-    this.load.spritesheet('kourindou-items-1x1', assetUrl('items/footprints/items-1x1.png'), {
+    this.load.image('shop-background', assetUrl('kourindou-bg-counter-flush-left.webp'));
+    this.load.image('ui-panel-pixel', assetUrl('ui/panel-frame-pixel.webp'));
+    this.load.spritesheet('kourindou-items-1x1', assetUrl('items/footprints/items-1x1.webp'), {
       frameWidth: 64,
       frameHeight: 64,
     });
-    this.load.spritesheet('kourindou-items-1x2', assetUrl('items/footprints/items-1x2.png'), {
+    this.load.spritesheet('kourindou-items-1x2', assetUrl('items/footprints/items-1x2.webp'), {
       frameWidth: 64,
       frameHeight: 128,
     });
-    this.load.spritesheet('kourindou-items-2x1', assetUrl('items/footprints/items-2x1.png'), {
+    this.load.spritesheet('kourindou-items-2x1', assetUrl('items/footprints/items-2x1.webp'), {
       frameWidth: 128,
       frameHeight: 64,
     });
-    this.load.spritesheet('kourindou-items-2x2', assetUrl('items/footprints/items-2x2.png'), {
+    this.load.spritesheet('kourindou-items-2x2', assetUrl('items/footprints/items-2x2.webp'), {
       frameWidth: 128,
       frameHeight: 128,
     });
-    this.load.spritesheet('reimu-customer', assetUrl('reimu-walksheet.png'), {
+    this.load.spritesheet('reimu-customer', assetUrl('reimu-walksheet.webp'), {
       frameWidth: 627,
       frameHeight: 627,
     });
-    this.load.spritesheet('ordinary-fairy-red', assetUrl('npcs/ordinary-fairy-red.png'), {
+    this.load.spritesheet('ordinary-fairy-red', assetUrl('npcs/ordinary-fairy-red.webp'), {
       frameWidth: FAIRY_SPRITE_SIZE,
       frameHeight: FAIRY_SPRITE_SIZE,
     });
-    this.load.image('ordinary-fairy-front', assetUrl('npcs/ordinary-fairy-front.png'));
-    this.load.image('ordinary-fairy-blue-enter', assetUrl('npcs/ordinary-fairy-blue-enter.png'));
-    this.load.image('ordinary-fairy-blue-leave', assetUrl('npcs/ordinary-fairy-blue-leave.png'));
-    this.load.image('sunflower-fairy-yellow-enter', assetUrl('npcs/sunflower-fairy-yellow-enter.png'));
-    this.load.image('sunflower-fairy-yellow-leave', assetUrl('npcs/sunflower-fairy-yellow-leave.png'));
-    this.load.image('sunflower-fairy-orange-enter', assetUrl('npcs/sunflower-fairy-orange-enter.png'));
-    this.load.image('sunflower-fairy-orange-leave', assetUrl('npcs/sunflower-fairy-orange-leave.png'));
-    this.load.image('village-farmer-enter', assetUrl('npcs/village-farmer-enter.png'));
-    this.load.image('village-farmer-leave', assetUrl('npcs/village-farmer-leave.png'));
-    this.load.image('village-peddler-enter', assetUrl('npcs/village-peddler-enter.png'));
-    this.load.image('village-peddler-leave', assetUrl('npcs/village-peddler-leave.png'));
-    this.load.image('village-elder-enter', assetUrl('npcs/village-elder-enter.png'));
-    this.load.image('village-elder-leave', assetUrl('npcs/village-elder-leave.png'));
-    this.load.image('yokai-cat-black-enter', assetUrl('npcs/yokai-cat-black-enter.png'));
-    this.load.image('yokai-cat-black-leave', assetUrl('npcs/yokai-cat-black-leave.png'));
-    this.load.image('yokai-cat-calico-enter', assetUrl('npcs/yokai-cat-calico-enter.png'));
-    this.load.image('yokai-cat-calico-leave', assetUrl('npcs/yokai-cat-calico-leave.png'));
-    this.load.image('tanuki-traveler-enter', assetUrl('npcs/tanuki-traveler-enter.png'));
-    this.load.image('tanuki-traveler-leave', assetUrl('npcs/tanuki-traveler-leave.png'));
-    this.load.image('tanuki-merchant-enter', assetUrl('npcs/tanuki-merchant-enter.png'));
-    this.load.image('tanuki-merchant-leave', assetUrl('npcs/tanuki-merchant-leave.png'));
-    this.load.image('kappa-vendor-enter', assetUrl('npcs/kappa-vendor-enter.png'));
-    this.load.image('kappa-vendor-leave', assetUrl('npcs/kappa-vendor-leave.png'));
-    this.load.image('kappa-repairer-enter', assetUrl('npcs/kappa-repairer-enter.png'));
-    this.load.image('kappa-repairer-leave', assetUrl('npcs/kappa-repairer-leave.png'));
-    this.load.image('marisa-enter', assetUrl('npcs/marisa-enter.png'));
-    this.load.image('marisa-leave', assetUrl('npcs/marisa-leave.png'));
-    this.load.image('reimu-enter', assetUrl('npcs/reimu-enter.png'));
-    this.load.image('reimu-leave', assetUrl('npcs/reimu-leave.png'));
-    this.load.image('keine-enter', assetUrl('npcs/keine-enter.png'));
-    this.load.image('keine-leave', assetUrl('npcs/keine-leave.png'));
-    this.load.image('alice-enter', assetUrl('npcs/alice-enter.png'));
-    this.load.image('alice-leave', assetUrl('npcs/alice-leave.png'));
-    this.load.image('kappa-furnace', assetUrl('kappa-salvage-furnace.png'));
+    this.load.image('ordinary-fairy-front', assetUrl('npcs/ordinary-fairy-front.webp'));
+    this.load.image('ordinary-fairy-blue-enter', assetUrl('npcs/ordinary-fairy-blue-enter.webp'));
+    this.load.image('ordinary-fairy-blue-leave', assetUrl('npcs/ordinary-fairy-blue-leave.webp'));
+    this.load.image('sunflower-fairy-yellow-enter', assetUrl('npcs/sunflower-fairy-yellow-enter.webp'));
+    this.load.image('sunflower-fairy-yellow-leave', assetUrl('npcs/sunflower-fairy-yellow-leave.webp'));
+    this.load.image('sunflower-fairy-orange-enter', assetUrl('npcs/sunflower-fairy-orange-enter.webp'));
+    this.load.image('sunflower-fairy-orange-leave', assetUrl('npcs/sunflower-fairy-orange-leave.webp'));
+    this.load.image('village-farmer-enter', assetUrl('npcs/village-farmer-enter.webp'));
+    this.load.image('village-farmer-leave', assetUrl('npcs/village-farmer-leave.webp'));
+    this.load.image('village-peddler-enter', assetUrl('npcs/village-peddler-enter.webp'));
+    this.load.image('village-peddler-leave', assetUrl('npcs/village-peddler-leave.webp'));
+    this.load.image('village-elder-enter', assetUrl('npcs/village-elder-enter.webp'));
+    this.load.image('village-elder-leave', assetUrl('npcs/village-elder-leave.webp'));
+    this.load.image('yokai-cat-black-enter', assetUrl('npcs/yokai-cat-black-enter.webp'));
+    this.load.image('yokai-cat-black-leave', assetUrl('npcs/yokai-cat-black-leave.webp'));
+    this.load.image('yokai-cat-calico-enter', assetUrl('npcs/yokai-cat-calico-enter.webp'));
+    this.load.image('yokai-cat-calico-leave', assetUrl('npcs/yokai-cat-calico-leave.webp'));
+    this.load.image('tanuki-traveler-enter', assetUrl('npcs/tanuki-traveler-enter.webp'));
+    this.load.image('tanuki-traveler-leave', assetUrl('npcs/tanuki-traveler-leave.webp'));
+    this.load.image('tanuki-merchant-enter', assetUrl('npcs/tanuki-merchant-enter.webp'));
+    this.load.image('tanuki-merchant-leave', assetUrl('npcs/tanuki-merchant-leave.webp'));
+    this.load.image('kappa-vendor-enter', assetUrl('npcs/kappa-vendor-enter.webp'));
+    this.load.image('kappa-vendor-leave', assetUrl('npcs/kappa-vendor-leave.webp'));
+    this.load.image('kappa-repairer-enter', assetUrl('npcs/kappa-repairer-enter.webp'));
+    this.load.image('kappa-repairer-leave', assetUrl('npcs/kappa-repairer-leave.webp'));
+    this.load.image('marisa-enter', assetUrl('npcs/marisa-enter.webp'));
+    this.load.image('marisa-leave', assetUrl('npcs/marisa-leave.webp'));
+    this.load.image('reimu-enter', assetUrl('npcs/reimu-enter.webp'));
+    this.load.image('reimu-leave', assetUrl('npcs/reimu-leave.webp'));
+    this.load.image('keine-enter', assetUrl('npcs/keine-enter.webp'));
+    this.load.image('keine-leave', assetUrl('npcs/keine-leave.webp'));
+    this.load.image('alice-enter', assetUrl('npcs/alice-enter.webp'));
+    this.load.image('alice-leave', assetUrl('npcs/alice-leave.webp'));
+    this.load.image('kappa-furnace', assetUrl('kappa-salvage-furnace.webp'));
   }
 
   create(data = {}) {

@@ -15,7 +15,7 @@ export class TitleScene extends Phaser.Scene {
 
   preload() {
     this.load.image('title-background', assetUrl('ui/kourindou-title-bg.webp'));
-    this.load.image('ui-panel-pixel', assetUrl('ui/panel-frame-pixel.png'));
+    this.load.image('ui-panel-pixel', assetUrl('ui/panel-frame-pixel.webp'));
   }
 
   create() {
