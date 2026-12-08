@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { assetUrl } from './asset-url.js';
 import { ECONOMY } from './data/catalog.js';
 import { readSavedGame, SAVE_KEY } from './data/save-storage.js';
+import { getCampaignState } from './data/campaign-schedule.js';
 import { createButtonSkin } from './ui/button-skin.js';
 
 const W = 1280;
@@ -14,7 +15,7 @@ export class TitleScene extends Phaser.Scene {
   }
 
   preload() {
-    this.load.image('title-background', assetUrl('ui/kourindou-title-bg.webp'));
+    this.load.image('title-background', assetUrl('backgrounds/title/kourindou-title-bg.webp'));
     this.load.image('ui-panel-pixel', assetUrl('ui/panel-frame-pixel.webp'));
   }
 
@@ -61,9 +62,10 @@ export class TitleScene extends Phaser.Scene {
     this.add.text(819, 160, '主菜单', {
       fontFamily: FONT, fontSize: '25px', color: '#d7caa8', fontStyle: 'bold',
     }).setDepth(6);
+    const saveCampaign = getCampaignState(Number.isSafeInteger(this.save?.day) ? this.save.day : ECONOMY.startingDay);
     const startLine = this.save
-      ? `自动存档 · 第 ${Number.isSafeInteger(this.save.day) ? this.save.day : ECONOMY.startingDay} 天`
-      : '红雾异变篇 · 新游戏从第一天开始';
+      ? `自动存档 · 第${saveCampaign.week}周 第${saveCampaign.dayOfWeek}天`
+      : '新游戏 · 从第1周第1天开始';
     this.add.text(820, 198, startLine, {
       fontFamily: FONT, fontSize: '13px', color: '#a8a798',
     }).setDepth(6);
@@ -74,7 +76,7 @@ export class TitleScene extends Phaser.Scene {
       enabled: Boolean(this.save), x: 818, y: 238, action: () => this.continueGame(),
     });
     this.addMenuButton({
-      id: 'new', label: '开始新游戏', description: '从第一天开始经营香霖堂',
+      id: 'new', label: '开始新游戏', description: '从第1周第1天开始经营香霖堂',
       enabled: true, x: 818, y: 324, action: () => this.requestNewGame(),
     });
     this.addMenuButton({
@@ -85,7 +87,7 @@ export class TitleScene extends Phaser.Scene {
 
     const line = this.add.graphics().setDepth(6);
     line.lineStyle(1, 0x505b59, 0.78).lineBetween(818, 500, 1168, 500);
-    this.add.text(818, 520, this.save ? this.getSaveCaption(this.save) : '尚无存档 · 新游戏将从第一天开始', {
+    this.add.text(818, 520, this.save ? this.getSaveCaption(this.save) : '尚无存档 · 新游戏将从第1周第1天开始', {
       fontFamily: FONT, fontSize: '11px', color: this.save ? '#a5cbb6' : '#a8a798',
       wordWrap: { width: 350 },
     }).setDepth(6);
@@ -168,7 +170,7 @@ export class TitleScene extends Phaser.Scene {
       this.refreshMenuState();
       return;
     }
-    this.scene.start('shop', { loadSave: true });
+    this.scene.start('hub', { shopData: { loadSave: true } });
   }
 
   requestNewGame() {
@@ -191,7 +193,7 @@ export class TitleScene extends Phaser.Scene {
     } catch {
       // ShopScene will attempt a fresh start as well; storage may be unavailable in private contexts.
     }
-    this.scene.start('shop', { newGame: true });
+    this.scene.start('hub', { shopData: { newGame: true } });
   }
 
   openLoadMenu() {
@@ -207,9 +209,10 @@ export class TitleScene extends Phaser.Scene {
     const save = this.save;
     const inventoryCount = save.items.filter((item) => ['player_inventory', 'display_case'].includes(item.state)).length;
     const day = Number.isSafeInteger(save.day) ? save.day : ECONOMY.startingDay;
+    const campaign = getCampaignState(day);
     this.addModalPanel(modal, 386, 260, 508, 132);
     this.addModalText(modal, 410, 280, '自动存档  ·  1', 16, '#d7caa8');
-    this.addModalText(modal, 410, 314, `第 ${day} 天    余额 ${Number(save.balance || 0).toLocaleString('zh-CN')} 文    物品 ${inventoryCount} 件`, 13, '#e8e0cd');
+    this.addModalText(modal, 410, 314, `第${campaign.week}周 第${campaign.dayOfWeek}天    余额 ${Number(save.balance || 0).toLocaleString('zh-CN')} 文    物品 ${inventoryCount} 件`, 13, '#e8e0cd');
     this.addModalText(modal, 410, 347, this.formatSavedAt(save.savedAt), 11, '#a8a798');
     this.addModalButton(modal, 638, 432, 124, 48, '读取', () => this.continueGame(), true);
     this.addModalButton(modal, 778, 432, 124, 48, '返回', () => this.closeModal(), false);
@@ -294,7 +297,8 @@ export class TitleScene extends Phaser.Scene {
 
   getSaveCaption(save) {
     const day = Number.isSafeInteger(save.day) ? save.day : ECONOMY.startingDay;
-    return `自动存档 · 第 ${day} 天 · 最近保存 ${this.formatSavedAt(save.savedAt)}`;
+    const campaign = getCampaignState(day);
+    return `自动存档 · 第${campaign.week}周 第${campaign.dayOfWeek}天 · 最近保存 ${this.formatSavedAt(save.savedAt)}`;
   }
 
   formatSavedAt(value) {

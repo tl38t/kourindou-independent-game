@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { ShopScene } from './shop-scene.js';
 import { TitleScene } from './title-scene.js';
+import { HubScene } from './hub-scene.js';
+import { TalismanDrawingScene } from './talisman-drawing-scene.js';
 import './style.css';
 
 const WIDTH = 1280;
@@ -24,7 +26,7 @@ const game = new Phaser.Game({
     antialias: false,
     roundPixels: true,
   },
-  scene: [TitleScene, ShopScene],
+  scene: [TitleScene, HubScene, ShopScene, TalismanDrawingScene],
 });
 
 game.canvas.setAttribute('aria-label', '香霖堂奇货录主菜单。可继续游戏、开始新游戏或读取浏览器本地存档。');

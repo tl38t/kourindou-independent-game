@@ -1,0 +1,42 @@
+{
+  "plot_1": {
+    "center_xy": [
+      609.5,
+      603.0
+    ],
+    "offset_from_plot_1": [
+      0.0,
+      0.0
+    ]
+  },
+  "plot_2": {
+    "center_xy": [
+      735.6,
+      540.3
+    ],
+    "offset_from_plot_1": [
+      126.0,
+      -62.7
+    ]
+  },
+  "plot_3": {
+    "center_xy": [
+      761.4,
+      667.0
+    ],
+    "offset_from_plot_1": [
+      151.9,
+      64.1
+    ]
+  },
+  "plot_4": {
+    "center_xy": [
+      882.4,
+      601.8
+    ],
+    "offset_from_plot_1": [
+      272.9,
+      -1.1
+    ]
+  }
+}

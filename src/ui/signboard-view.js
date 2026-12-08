@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import {
   normalizeSignboardNotice,
+  normalizeSignboardNotices,
   SIGNBOARD_ACTIONS,
   SIGNBOARD_CATEGORIES,
 } from '../data/signboard-notices.js';
@@ -135,6 +136,16 @@ function drawEntryHover(scene, hoverKey) {
   if (hoverKey === 'board') drawOutline(graphics, ENTRY_BOARD, true, false);
 }
 
+function getEntryTooltipLabel(scene) {
+  const posted = normalizeSignboardNotices(scene.signboardNotices)
+    .filter(Boolean)
+    .map((notice) => {
+      const action = SIGNBOARD_ACTIONS.find((entry) => entry.key === notice.action);
+      return `${action?.label || ''}：${notice.category}`;
+    });
+  return posted.length ? `看板·${posted.join(' / ')}` : '看板·张贴求购售卖信息';
+}
+
 function setEntryTooltip(scene, label, pointer) {
   const background = scene.signboardTooltipBackground;
   const text = scene.signboardTooltipText;
@@ -164,9 +175,9 @@ export function createSignboardEntry(scene) {
     pointerover: (pointer) => {
       scene.input.setDefaultCursor('pointer');
       drawEntryHover(scene, 'board');
-      setEntryTooltip(scene, '看板·张贴求购售卖信息', pointer);
+      setEntryTooltip(scene, getEntryTooltipLabel(scene), pointer);
     },
-    pointermove: (pointer) => setEntryTooltip(scene, '看板·张贴求购售卖信息', pointer),
+    pointermove: (pointer) => setEntryTooltip(scene, getEntryTooltipLabel(scene), pointer),
     pointerout: () => {
       scene.input.setDefaultCursor('default');
       drawEntryHover(scene, null);
