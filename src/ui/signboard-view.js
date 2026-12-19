@@ -15,11 +15,11 @@ const COLORS = {
   muted: 0xb7a58e, amber: 0xe2b86f, mint: 0xa5cbb6,
 };
 
-// Four corners of the hanging board's perspective trapezoid in 1280×720 scene coordinates;
-// the suspension cords and the two paper faces are intentionally outside the hit area.
+// Match the visible board face in the current zoomed shop background. Keep the
+// suspension cords outside the hit area, but include both papers and the frame.
 const ENTRY_BOARD = [
-  { x: 115, y: 149 }, { x: 198, y: 127 },
-  { x: 198, y: 227 }, { x: 115, y: 227 },
+  { x: 211, y: 203 }, { x: 281, y: 191 },
+  { x: 283, y: 275 }, { x: 212, y: 275 },
 ];
 
 const BOARD_ART = { x: 405, y: 372, width: 380, height: 255 };
@@ -130,6 +130,15 @@ function addButtonZone(scene, parent, x, y, width, height, onClick) {
   return zone;
 }
 
+function getRepairNoticeSubject(scene, notice) {
+  const commission = scene.repairCommission?.itemInstanceId === notice.commissionItemId
+    ? scene.repairCommission
+    : null;
+  const item = scene.itemStore?.find(notice.commissionItemId);
+  const itemName = item ? scene.itemName(item) : commission?.itemName || '委托物品';
+  return `${commission?.requester || '委托人'} · ${itemName}`;
+}
+
 function drawEntryHover(scene, hoverKey) {
   const graphics = scene.signboardEntryHighlight;
   graphics.clear();
@@ -141,7 +150,9 @@ function getEntryTooltipLabel(scene) {
     .filter(Boolean)
     .map((notice) => {
       const action = SIGNBOARD_ACTIONS.find((entry) => entry.key === notice.action);
-      return `${action?.label || ''}：${notice.category}`;
+      return notice.action === 'repair-complete'
+        ? `${action?.label || ''}：${getRepairNoticeSubject(scene, notice)}`
+        : `${action?.label || ''}：${notice.category}`;
     });
   return posted.length ? `看板·${posted.join(' / ')}` : '看板·张贴求购售卖信息';
 }
@@ -299,7 +310,9 @@ function renderSignboardModal(scene) {
     shownNotices[selectedIndex] = normalizeSignboardNotice(scene.signboardDraft) || scene.signboardDraft || null;
   }
   shownNotices.forEach((notice, index) => {
-    if (notice?.action && notice?.category) drawPaperNotice(scene, layer, index, notice);
+    if (notice?.action && (notice?.category || notice.action === 'repair-complete')) {
+      drawPaperNotice(scene, layer, index, notice);
+    }
   });
   redrawOutlines();
 
@@ -309,7 +322,7 @@ function renderSignboardModal(scene) {
     : '选择告示纸', 22, COLORS.paper, { fontStyle: 'bold' });
   if (!Number.isInteger(selectedIndex)) {
     addText(scene, layer, 650, 202, '两张纸可分别张贴一条告示。', 15, COLORS.text);
-    addText(scene, layer, 650, 232, '求购招来卖家，出售招来买家。', 14, COLORS.muted);
+    addText(scene, layer, 650, 232, '求购招来卖家，出售招来买家；修理完成可通知委托人。', 14, COLORS.muted);
     drawNoticeSummary(scene, layer, scene.signboardNotices);
     addText(scene, layer, 650, 438, '空纸不影响客流。', 14, COLORS.amber);
     addText(scene, layer, 650, 544, scene.phase === 'prep'
@@ -319,49 +332,81 @@ function renderSignboardModal(scene) {
   }
 
   addText(scene, layer, 650, 198, '告示方向', 14, COLORS.muted);
-  SIGNBOARD_ACTIONS.forEach((action, index) => {
-    const x = 650 + index * 182;
+  const repairReady = scene.repairCommission?.status === 'ready'
+    && Boolean(scene.repairCommission.itemInstanceId);
+  const availableActions = SIGNBOARD_ACTIONS.filter((action) => (
+    action.key !== 'repair-complete' || repairReady
+  ));
+  const actionWidth = availableActions.length === 3 ? 124 : 174;
+  const actionGap = availableActions.length === 3 ? 6 : 8;
+  availableActions.forEach((action, index) => {
+    const x = 650 + index * (actionWidth + actionGap);
     const y = 215;
-    drawChoiceCard(scene, layer, x, y, 174, 54,
+    drawChoiceCard(scene, layer, x, y, actionWidth, 54,
       scene.signboardDraft?.action === action.key, () => {
-        scene.signboardDraft = { ...scene.signboardDraft, action: action.key };
+        scene.signboardDraft = action.key === 'repair-complete'
+          ? { action: action.key, commissionItemId: scene.repairCommission.itemInstanceId }
+          : { action: action.key, ...(scene.signboardDraft?.category
+            ? { category: scene.signboardDraft.category }
+            : {}) };
         renderSignboardModal(scene);
       });
-    addFittedImage(scene, layer, action.asset, x + 87, y + 27, 112, 38);
-    addButtonZone(scene, layer, x, y, 174, 54, () => {
-      scene.signboardDraft = { ...scene.signboardDraft, action: action.key };
+    addFittedImage(scene, layer, action.asset, x + actionWidth / 2, y + 27, 112, 38);
+    addButtonZone(scene, layer, x, y, actionWidth, 54, () => {
+      scene.signboardDraft = action.key === 'repair-complete'
+        ? { action: action.key, commissionItemId: scene.repairCommission.itemInstanceId }
+        : { action: action.key, ...(scene.signboardDraft?.category
+          ? { category: scene.signboardDraft.category }
+          : {}) };
       renderSignboardModal(scene);
     });
   });
-  addText(scene, layer, 650, 282, '告示品类', 14, COLORS.muted);
-  SIGNBOARD_CATEGORIES.forEach((category, index) => {
-    const column = index % 2;
-    const row = Math.floor(index / 2);
-    const x = 650 + column * 182;
-    const y = 306 + row * 43;
-    drawChoiceCard(scene, layer, x, y, 174, 37,
-      scene.signboardDraft?.category === category.key, () => {
+  if (scene.signboardDraft?.action === 'repair-complete') {
+    const notice = normalizeSignboardNotice(scene.signboardDraft);
+    addText(scene, layer, 650, 294,
+      `张贴后，本次开门会通知${getRepairNoticeSubject(scene, notice)}来取件。`, 14, COLORS.mint,
+      { wordWrap: { width: 370 } });
+  } else {
+    addText(scene, layer, 650, 282, '告示品类', 14, COLORS.muted);
+    SIGNBOARD_CATEGORIES.forEach((category, index) => {
+      const column = index % 2;
+      const row = Math.floor(index / 2);
+      const x = 650 + column * 182;
+      const y = 306 + row * 43;
+      drawChoiceCard(scene, layer, x, y, 174, 37,
+        scene.signboardDraft?.category === category.key, () => {
+          scene.signboardDraft = { ...scene.signboardDraft, category: category.key };
+          renderSignboardModal(scene);
+        });
+      addFittedImage(scene, layer, category.asset, x + 87, y + 18, 148, 32);
+      addButtonZone(scene, layer, x, y, 174, 37, () => {
         scene.signboardDraft = { ...scene.signboardDraft, category: category.key };
         renderSignboardModal(scene);
       });
-    addFittedImage(scene, layer, category.asset, x + 87, y + 18, 148, 32);
-    addButtonZone(scene, layer, x, y, 174, 37, () => {
-      scene.signboardDraft = { ...scene.signboardDraft, category: category.key };
-      renderSignboardModal(scene);
     });
-  });
+  }
 
-  const ready = Boolean(normalizeSignboardNotice(scene.signboardDraft));
+  const draftNotice = normalizeSignboardNotice(scene.signboardDraft);
+  const ready = Boolean(draftNotice && (draftNotice.action !== 'repair-complete'
+    || (repairReady && draftNotice.commissionItemId === scene.repairCommission.itemInstanceId)));
   const applyY = 486;
   drawActionButton(scene, layer, 650, applyY, 220, 42, ready);
   addText(scene, layer, 760, applyY + 8, '贴上告示', 16, ready ? COLORS.paper : COLORS.muted,
     { fontStyle: 'bold', align: 'center' }).setOrigin(0.5, 0);
   addButtonZone(scene, layer, 650, applyY, 220, 42, () => {
     const notice = normalizeSignboardNotice(scene.signboardDraft);
-    if (!notice) return scene.showToast('先选告示方向和品类', 1400);
+    if (notice?.action === 'repair-complete'
+      && (!repairReady || notice.commissionItemId !== scene.repairCommission.itemInstanceId)) {
+      return scene.showToast('修理委托状态已变化 · 无法张贴完成告示', 1600);
+    }
+    if (!notice) {
+      return scene.showToast('先选告示方向和品类', 1400);
+    }
     scene.signboardNotices[selectedIndex] = notice;
     scene.saveGameState();
-    scene.showToast('告示已贴好 · 下次开门开始招徕顾客', 1600);
+    scene.showToast(notice.action === 'repair-complete'
+      ? `修理完成告示已贴好 · 本次开门会通知${getRepairNoticeSubject(scene, notice)}来取件`
+      : '告示已贴好 · 下次开门开始招徕顾客', 1600);
     renderSignboardModal(scene);
   }).setVisible(ready);
   if (!ready) {
@@ -410,6 +455,16 @@ function drawActionButton(scene, layer, x, y, width, height, emphasized) {
 function drawPaperNotice(scene, layer, index, notice) {
   const isLeft = index === 0;
   const action = SIGNBOARD_ACTIONS.find((entry) => entry.key === notice.action);
+  if (notice.action === 'repair-complete') {
+    const rotation = isLeft ? -0.055 : 0.035;
+    const point = mapBoardPoint(isLeft ? { x: 486, y: 365 } : { x: 815, y: 485 });
+    const label = mapBoardPoint(isLeft ? { x: 486, y: 475 } : { x: 815, y: 620 });
+    const [requester, itemName] = getRepairNoticeSubject(scene, notice).split(' · ');
+    addFittedImage(scene, layer, action.asset, point.x, point.y, isLeft ? 118 : 100, 46, rotation);
+    addText(scene, layer, label.x, label.y, `${requester}\n${itemName}`, 9, COLORS.ink,
+      { fontStyle: 'bold', align: 'center' }).setOrigin(0.5).setRotation(rotation);
+    return;
+  }
   const category = SIGNBOARD_CATEGORIES.find((entry) => entry.key === notice.category);
   if (!action || !category) return;
   const scale = BOARD_ART.width / 700;
@@ -439,6 +494,9 @@ function drawNoticeSummary(scene, layer, notices) {
     addRect(scene, layer, 650, y, 384, 52, COLORS.panelSoft, 0.96, COLORS.line);
     if (!notice) return addText(scene, layer, 666, y + 16, `${labels[index]} · 空`, 15, COLORS.muted);
     const action = SIGNBOARD_ACTIONS.find((entry) => entry.key === notice.action);
-    addText(scene, layer, 666, y + 16, `${labels[index]} · ${action?.label || ''} ${notice.category}`, 15, COLORS.paper);
+    const subject = notice.action === 'repair-complete'
+      ? getRepairNoticeSubject(scene, notice)
+      : notice.category;
+    addText(scene, layer, 666, y + 16, `${labels[index]} · ${action?.label || ''} ${subject}`, 15, COLORS.paper);
   });
 }

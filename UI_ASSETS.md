@@ -6,7 +6,7 @@
 |---|---|---|
 | `public/assets/ui/panel-frame-pixel.webp` | 运行中 | 标题、普通信息面板、各类弹窗；NineSlice，边角固定 |
 | `public/assets/ui/signboard/notice-board-frame.png` | 运行中 | 店铺窗边告示板木框 |
-| `public/assets/ui/signboard/action-buy.png`、`action-sell.png` | 运行中 | 告示板求购和出售标记 |
+| `public/assets/ui/signboard/action-buy.png`、`action-sell.png`、`action-repair-complete.png` | 运行中 | 告示板求购、出售和修理完成标记；修理完成为参照现有字贴绘制的透明底毛笔字 |
 | `public/assets/ui/signboard/category-*.png` | 运行中 | 告示板商品类别图标；完整名称与映射见同目录 `manifest.json` |
 | `public/assets/ui/button-frame-pixel.png` | 参考稿 | 像素按钮边框参考；当前运行时按钮由 Phaser 绘制 |
 | `public/assets/ui/button-action-lacquer.webp`、`button-compact-lacquer.webp` | 候选 | 漆木按钮贴图；当前未接入运行时 |

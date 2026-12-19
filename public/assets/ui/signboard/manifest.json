@@ -7,6 +7,10 @@
     "sell": {
       "label": "出售",
       "asset": "action-sell.png"
+    },
+    "repair-complete": {
+      "label": "修理完成",
+      "asset": "action-repair-complete.png"
     }
   },
   "categories": [

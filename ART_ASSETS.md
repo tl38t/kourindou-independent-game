@@ -40,7 +40,7 @@
 ## 界面素材
 
 - `public/assets/ui/`：木框面板、按钮和菜单材质。
-- `public/assets/ui/signboard/`：看板木框、买卖标记、商品类别图标及 `manifest.json`。
+- `public/assets/ui/signboard/`：看板木框、求购/出售/修理完成标记、商品类别图标及 `manifest.json`。
 - 细项和运行时用途见 [`UI_ASSETS.md`](UI_ASSETS.md)。
 
 ## 运行时入口

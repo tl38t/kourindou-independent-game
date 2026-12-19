@@ -1,4 +1,5 @@
 import { ITEM_OWNER, ITEM_STATE } from './item-model.js';
+import { ITEM_DEFINITIONS } from './catalog.js';
 
 export class TradeService {
   constructor(itemStore, startingBalance) {
@@ -13,6 +14,8 @@ export class TradeService {
       || item.state !== ITEM_STATE.PENDING_PURCHASE) {
       return { ok: false, reason: 'item-not-pending-purchase' };
     }
+    if (ITEM_DEFINITIONS[item.definitionId].questOnly) return { ok: false, reason: 'quest-only' };
+    if (item.appraisal?.status !== 'appraised') return { ok: false, reason: 'item-not-appraised' };
     if (!Number.isSafeInteger(price) || price < 0) return { ok: false, reason: 'invalid-price' };
     return { ok: true, price, balance: this.balance };
   }
@@ -55,6 +58,9 @@ export class TradeService {
         || item.state !== ITEM_STATE.PENDING_PURCHASE) {
         return { ok: false, reason: 'item-not-pending-purchase' };
       }
+      if (ITEM_DEFINITIONS[item.definitionId].questOnly) return { ok: false, reason: 'quest-only' };
+      if (items.some(entry => entry.item === item)) return { ok: false, reason: 'duplicate-item' };
+      if (item.appraisal?.status !== 'appraised') return { ok: false, reason: 'item-not-appraised' };
       if (!offer.placement || !canPlace(item, offer.placement, items.length)) {
         return { ok: false, reason: 'inventory-full' };
       }
@@ -81,6 +87,7 @@ export class TradeService {
 
   quoteSale(itemOrId, price) {
     const item = this.itemStore.find(itemOrId);
+    if (item && ITEM_DEFINITIONS[item.definitionId].questOnly) return { ok: false, reason: 'quest-only' };
     if (!item || item.owner !== ITEM_OWNER.PLAYER
       || ![ITEM_STATE.PLAYER_INVENTORY, ITEM_STATE.DISPLAY_CASE].includes(item.state)) {
       return { ok: false, reason: 'item-not-for-sale' };

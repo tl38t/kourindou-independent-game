@@ -1,3 +1,4 @@
+import { accepts, appraisal, salePrice, canStack } from './data/market.js';
 import Phaser from 'phaser';
 import { assetUrl } from './asset-url.js';
 import {
@@ -61,6 +62,8 @@ const VISITOR_SPRITES = Object.freeze({
   '村民·老婆婆': { enter: 'village-elder-enter', leave: 'village-elder-leave', bob: 1.6 },
   '黑猫妖怪': { enter: 'yokai-cat-black-enter', leave: 'yokai-cat-black-leave' },
   '三花猫妖怪': { enter: 'yokai-cat-calico-enter', leave: 'yokai-cat-calico-leave' },
+  '商贩狸妖': { enter: 'tanuki-merchant-enter', leave: 'tanuki-merchant-leave' },
+  '旅人狸妖': { enter: 'tanuki-traveler-enter', leave: 'tanuki-traveler-leave' },
   '商贩装扮的狸妖': { enter: 'tanuki-merchant-enter', leave: 'tanuki-merchant-leave' },
   '旅人装扮的狸妖': { enter: 'tanuki-traveler-enter', leave: 'tanuki-traveler-leave' },
   '河童小贩': { enter: 'kappa-vendor-enter', leave: 'kappa-vendor-leave' },
@@ -106,6 +109,9 @@ function rollDismantleOutputs(definition, random = Math.random) {
 const FONT = '"Microsoft YaHei", "Noto Sans CJK SC", monospace';
 const STORAGE_PANEL_Y = 465;
 const STOCK_GRID = { x: 42, y: 510, columns: 22, rows: 6, cellWidth: 39, cellHeight: 34, gap: 1 };
+const SELLER_OFFER_COUNTER = {
+  x: 340, y: 405, width: 610, pageSize: 5, cardWidth: 104, cardHeight: 56, gap: 8,
+};
 
 export class ShopScene extends Phaser.Scene {
   constructor() {
@@ -143,6 +149,7 @@ export class ShopScene extends Phaser.Scene {
     this.load.image('signboard-frame', assetUrl('ui/signboard/notice-board-frame.png'));
     this.load.image('signboard-action-buy', assetUrl('ui/signboard/action-buy.png'));
     this.load.image('signboard-action-sell', assetUrl('ui/signboard/action-sell.png'));
+    this.load.image('signboard-action-repair-complete', assetUrl('ui/signboard/action-repair-complete.png'));
     [
       ['signboard-category-food', 'category-food.png'],
       ['signboard-category-daily-goods', 'category-daily-goods.png'],
@@ -255,6 +262,7 @@ export class ShopScene extends Phaser.Scene {
     this.repairJobs = [];
     this.selectedRepairItemId = null;
     this.talismanDelivered = false;
+    this.inkSeedObtained = false;
     this.youkiUmbrellaPurchased = false;
     this.youkiUmbrellaItemId = null;
     this.kogasaUnlocked = false;
@@ -367,6 +375,7 @@ export class ShopScene extends Phaser.Scene {
       }
       this.selectedRepairItemId = saved.selectedRepairItemId || null;
       this.talismanDelivered = Boolean(saved.talismanDelivered);
+      this.inkSeedObtained = saved.inkSeedObtained ?? store.all().some(i => i.definitionId==='inkGrassSeed' && i.acquiredAt);
       this.youkiUmbrellaPurchased = Boolean(saved.youkiUmbrellaPurchased);
       this.youkiUmbrellaItemId = saved.youkiUmbrellaItemId || null;
       this.kogasaUnlocked = Boolean(saved.kogasaUnlocked);
@@ -473,7 +482,40 @@ export class ShopScene extends Phaser.Scene {
       this.gardenCrops.forEach((crop, index) => {
         if (crop) this.gardenPlotOpen[index] = true;
       });
-      this.signboardNotices = normalizeSignboardNotices(saved.signboardNotices);
+      this.signboardNotices = normalizeSignboardNotices(saved.signboardNotices).map((notice) => (
+        notice?.action === 'repair-complete'
+          && notice.commissionItemId !== this.repairCommission?.itemInstanceId
+          ? null
+          : notice
+      ));
+      const legacyMarisaTutorial = this.day === 1
+        && this.currentGuest?.id === 'day-1-marisa-tutorial'
+        && this.currentGuest?.role === 'buyer'
+        && this.currentGuest?.tutorialId === 'day-one-marisa-exchange'
+        && this.currentGuest?.tutorialPhase === 'buying'
+        && this.visitorsToday === 1
+        && this.visitorQueue.length === 0
+        && (this.currentGuest.purchasesMade || 0) === 0;
+      if (legacyMarisaTutorial) {
+        const updatedSchedule = createDailyVisitors({
+          day: this.day,
+          popularity: this.popularity,
+          signboardNotices: this.signboardNotices,
+          repairCommission: this.repairCommission,
+          inkSeedObtained: this.inkSeedObtained,
+          youkiUmbrellaPurchased: this.youkiUmbrellaPurchased,
+          talismanDelivered: this.talismanDelivered,
+        });
+        const updatedMarisa = updatedSchedule[0];
+        this.visitorQueue = updatedSchedule.slice(1);
+        this.visitorsToday = updatedSchedule.length;
+        Object.assign(this.currentGuest, {
+          ...updatedMarisa,
+          purchasesMade: this.currentGuest.purchasesMade || 0,
+          purchasedDefinitionIds: this.currentGuest.purchasedDefinitionIds || [],
+          remainingBudget: updatedMarisa.budget,
+        });
+      }
       this.appraisalItem = store.find(saved.appraisalItemId) || this.customerWatchItem || this.stock?.[0] || null;
       this.activeSaleItem = store.find(saved.activeSaleItemId) || null;
       this.activeSaleOrigin = saved.activeSaleOrigin || null;
@@ -487,11 +529,12 @@ export class ShopScene extends Phaser.Scene {
       }
       if (this.phase === 'prepared' && this.currentGuest?.role === 'seller'
         && this.customerWatchItem?.state === ITEM_STATE.PENDING_PURCHASE) {
+        this.appraiseOffer(this.customerWatchItem);
         this.currentTradePrice = this.getSellerAskPrice(this.customerWatchItem);
       } else if (this.phase === 'sellPrepared' && this.activeSaleItem && this.currentGuest?.role === 'buyer') {
         const budget = this.currentGuest.remainingBudget ?? this.currentGuest.budget;
-        const price = Math.min(this.getRetailPrice(this.activeSaleItem), budget);
-        const quote = this.tradeService.quoteSale(this.activeSaleItem, price);
+        const price = this.getVisitorSalePrice(this.activeSaleItem);
+        const quote = price <= budget && accepts(this.currentGuest,this.activeSaleItem) ? this.tradeService.quoteSale(this.activeSaleItem, price) : {ok:false};
         if (quote.ok) {
           this.currentTradePrice = price;
           this.activeSaleOrigin = {
@@ -558,6 +601,7 @@ export class ShopScene extends Phaser.Scene {
       repairJobs: this.repairJobs.map((job) => ({ ...job })),
       selectedRepairItemId: this.selectedRepairItemId,
       talismanDelivered: this.talismanDelivered,
+      inkSeedObtained: this.inkSeedObtained,
       youkiUmbrellaPurchased: this.youkiUmbrellaPurchased,
       youkiUmbrellaItemId: this.youkiUmbrellaItemId,
       kogasaUnlocked: this.kogasaUnlocked,
@@ -673,9 +717,9 @@ export class ShopScene extends Phaser.Scene {
       fontFamily: FONT, fontSize: '24px', color: '#d7caa8', fontStyle: 'bold',
     });
     this.nightLayer.add(title);
-    const { choices, tomorrowRain } = this.getNightActionChoices();
+    const { choices, todayRain } = this.getNightActionChoices();
     const usedPoints = this.getSelectedNightActionPoints(choices);
-    const subtitle = this.add.text(292, 157, `今晚可用 ${NIGHT_ACTION_POINT_BUDGET} 点行动 · 已安排 ${usedPoints} 点${tomorrowRain ? ' · 明日有雨，田地会自动浇水' : ''}`, {
+    const subtitle = this.add.text(292, 157, `今晚可用 ${NIGHT_ACTION_POINT_BUDGET} 点行动 · 已安排 ${usedPoints} 点${todayRain ? ' · 今日雨水已自动照料作物' : ''}`, {
       fontFamily: FONT, fontSize: '13px', color: '#a8a798',
     });
     this.nightLayer.add(subtitle);
@@ -716,7 +760,10 @@ export class ShopScene extends Phaser.Scene {
     });
     const confirmArt = this.buttonSkin(640, 548, 226, 48);
     const confirmGraphics = this.add.graphics();
-    const confirmText = this.add.text(640, 548, '结束夜晚 · 推进到明天', {
+    const confirmLabel = usedPoints
+      ? `结束夜晚 · 消耗 ${usedPoints} 点行动`
+      : '结束夜晚 · 未消耗行动点';
+    const confirmText = this.add.text(640, 548, confirmLabel, {
       fontFamily: FONT, fontSize: '15px', color: '#e8e0cd', fontStyle: 'bold',
     }).setOrigin(0.5);
     const confirmZone = this.add.zone(527, 524, 226, 48).setInteractive({ useHandCursor: true });
@@ -773,14 +820,13 @@ export class ShopScene extends Phaser.Scene {
   }
 
   getNightActionChoices() {
-    const tomorrow = this.day + 1;
-    const tomorrowRain = getWeatherForDay(tomorrow, getCampaignState(tomorrow).redMistStarted, this.weatherSeed).id === 'rainy';
+    const todayRain = getWeatherForDay(this.day, getCampaignState(this.day).redMistStarted, this.weatherSeed).id === 'rainy';
     const choices = [];
     const activeCrops = this.gardenCrops
       .map((crop, plotIndex) => ({ crop, plotIndex }))
       .filter(({ crop }) => crop);
 
-    if (!tomorrowRain) {
+    if (!todayRain) {
       activeCrops.forEach(({ crop, plotIndex }) => {
         const seed = this.itemStore.find(crop.seedInstanceId);
         choices.push({
@@ -808,7 +854,8 @@ export class ShopScene extends Phaser.Scene {
       const isCommission = job.kind === 'commission';
       choices.push({
         id: job.id, kind: 'repair', title: isCommission
-          ? `修理慧音的${this.itemName(item)}` : `修理${this.itemName(item)}`,
+          ? `修理${this.repairCommission?.requester || '委托人'}的${this.itemName(item)}`
+          : `修理${this.itemName(item)}`,
         detail: `${REPAIR_SEVERITY_LABELS[recipe.severity]}破损 · ${recipe.actionPoints}点行动`,
         actionPoints: recipe.actionPoints, color: C.amber,
       });
@@ -824,7 +871,7 @@ export class ShopScene extends Phaser.Scene {
         });
       }
     }
-    return { choices, tomorrowRain };
+    return { choices, todayRain };
   }
 
   getSelectedNightActionPoints(choices = this.getNightActionChoices().choices) {
@@ -896,7 +943,7 @@ export class ShopScene extends Phaser.Scene {
     const weatherOutcome = this.dailyWeatherOutcome ? ` · ${this.dailyWeatherOutcome}` : '';
     const productionOutcomes = [smeltingOutcome, manufacturingOutcome].filter(Boolean);
     const productionMessage = productionOutcomes.length ? ` · ${productionOutcomes.join(' · ')}` : '';
-    this.showToast(`${outcomes.join(' · ')}${productionMessage}${weatherOutcome} · 第${campaign.week}周 第${campaign.dayOfWeek}天开门营业`, 3000);
+    this.showToast(`${outcomes.join(' · ')} · 行动点 ${spentPoints}/${NIGHT_ACTION_POINT_BUDGET}${productionMessage}${weatherOutcome} · 第${campaign.week}周 第${campaign.dayOfWeek}天开门营业`, 3000);
   }
 
   showKogasaWelcomeEvent() {
@@ -939,7 +986,7 @@ export class ShopScene extends Phaser.Scene {
       this.repairJobs = this.repairJobs.filter((candidate) => candidate.id !== job.id);
       this.setAppraisalItem(item);
       if (this.activeRoom === 'workshop') this.renderWorkshopRoom();
-      return '慧音的机械闹钟已修好，等待交还';
+      return `${this.repairCommission.requester || '委托人'}的${this.itemName(item)}已修好，等待交还`;
     }
     const placement = this.findFreePlacement(this.stock, item, STOCK_GRID);
     this.itemStore.transition(item, placement ? ITEM_STATE.PLAYER_INVENTORY : ITEM_STATE.WORKSHOP_OUTPUT, {
@@ -1033,14 +1080,14 @@ export class ShopScene extends Phaser.Scene {
     return REPAIR_RECIPES.find((recipe) => recipe.definitionId === definitionId && recipe.severity === severity) || null;
   }
 
-  getDamageMaterialValue(recipe) {
-    return recipe.dismantleOutputs.reduce((sum, definitionId) => sum + (ITEM_DEFINITIONS[definitionId]?.baseValue || 0), 0);
+  getDamagedValue(item) {
+    return appraisal(item);
   }
 
-  getDamagedValue(item) {
-    const recipe = this.getRepairRecipe(item);
-    if (!recipe) return this.itemDefinition(item).baseValue;
-    return Math.max(1, Math.round(this.getDamageMaterialValue(recipe) * recipe.purchaseMultiplier));
+  appraiseOffer(item) {
+    if (item.appraisal.status !== 'appraised') {
+      item.appraisal = { ...item.appraisal, status:'appraised', notes:['柜台基础估价 ' + appraisal(item) + ' 文'] };
+    }
   }
 
   getSellerAskPrice(item) {
@@ -1050,6 +1097,10 @@ export class ShopScene extends Phaser.Scene {
   getRetailPrice(item) {
     return Math.max(1, Math.round((item.repairSeverity ? this.getDamagedValue(item) : this.itemDefinition(item).baseValue)
       * ECONOMY.retailRate));
+  }
+
+  getVisitorSalePrice(item, guest = this.currentGuest) {
+    return salePrice(item, guest);
   }
 
   getDismantleOutputDefinition(item) {
@@ -1185,7 +1236,7 @@ export class ShopScene extends Phaser.Scene {
   hasBuyerStockInterest() {
     if (!this.currentGuest?.interests?.length) return false;
     return this.stock.some((item) => !this.isSaleQuoted(item)
-      && this.currentGuest.interests.includes(this.itemDefinition(item).category));
+      && accepts(this.currentGuest,item) && this.getVisitorSalePrice(item) <= this.currentGuest.remainingBudget);
   }
 
   getBulkPurchasePlan() {
@@ -1370,7 +1421,7 @@ export class ShopScene extends Phaser.Scene {
 
     this.roomPanel(434, 76, 812, 70, 0x111912, 0.84);
     this.roomText(456, 87, '香霖堂后院 · 花圃', 21, C.paper, { fontStyle: 'bold' });
-    this.roomText(456, 119, '开垦荒地后播种；夜间浇水会照料全部作物。成熟作物自动收获。', 13, C.text);
+      this.roomText(456, 119, '开垦荒地后播种；夜间可逐块照料，每块消耗 1 点。雨天自动照料，成熟作物自动收获。', 13, C.text);
 
     this.roomPanel(28, 174, 390, 500, 0x141b20, 0.94);
     this.roomText(54, 190, '花圃管理', 19, C.paper, { fontStyle: 'bold' });
@@ -1415,7 +1466,7 @@ export class ShopScene extends Phaser.Scene {
         const seedDefinition = seed ? this.itemDefinition(seed) : null;
         const daysLeft = Math.max(0, crop.growthDays - crop.daysGrown);
         detail = `${seedDefinition?.name || '作物'} · 还需浇水 ${daysLeft} 次`;
-        actionLabel = '照料中';
+        actionLabel = '生长中';
         canAct = false;
       } else if (isOpen) {
         detail = selectedSeed
@@ -1428,7 +1479,7 @@ export class ShopScene extends Phaser.Scene {
       this.roomText(61, y + 34, detail, 12, C.muted, { wordWrap: { width: 178 } });
       this.roomButton(260, y + 12, 128, 40, actionLabel, canAct, action, C.mint);
     }
-    this.roomText(54, 642, '夜间浇水会推进所有已播种作物的生长。', 12, C.muted);
+    this.roomText(54, 642, '晴天夜间可逐块照料，每块消耗 1 点行动；雨天会自动照料全部作物。', 12, C.muted);
   }
 
   gardenCropTexture(crop) {
@@ -1754,7 +1805,9 @@ export class ShopScene extends Phaser.Scene {
       const item = this.itemStore.find(job.itemInstanceId);
       const recipe = REPAIR_RECIPES.find((entry) => entry.id === job.recipeId);
       if (!item || !recipe) return '';
-      const ownerLabel = job.kind === 'commission' ? '慧音委托' : '自有物品';
+      const ownerLabel = job.kind === 'commission'
+        ? `${this.repairCommission?.requester || '顾客'}委托`
+        : '自有物品';
       return `${ownerLabel}：${this.itemName(item)}（${REPAIR_SEVERITY_LABELS[recipe.severity]}）待夜间修理`;
     }).filter(Boolean).join('　·　');
     if (activeText) this.roomText(640, 510, activeText, 11, C.amber, { wordWrap: { width: 550 } });
@@ -1768,8 +1821,17 @@ export class ShopScene extends Phaser.Scene {
   infuseYouki(target, crystal) {
     if (!target || !crystal || target.owner !== ITEM_OWNER.PLAYER || target.youkiLevel >= 3
       || target.state !== ITEM_STATE.PLAYER_INVENTORY) return;
+    const shared = this.stock.some(i => i !== target && canStack(i,target)
+      && i.column === target.column && i.row === target.row);
+    const placement = shared ? this.findFreePlacement(this.stock.filter(i=>i!==crystal),
+      {...target,youkiLevel:1},STOCK_GRID) : null;
+    if (shared && !placement) {
+      this.showToast('注入妖力前需要留出一格放置单件物品', 1800);
+      return;
+    }
     try {
       this.itemStore.transition(crystal, ITEM_STATE.DISASSEMBLED, { expectedState: ITEM_STATE.PLAYER_INVENTORY, owner: null });
+      if (placement) Object.assign(target,placement);
       target.youkiLevel = Math.min(3, (target.youkiLevel || 0) + 1);
     } catch {
       this.showToast('妖力结晶状态已变化 · 注入未完成', 1600);
@@ -2193,7 +2255,9 @@ export class ShopScene extends Phaser.Scene {
   drawConversation() {
     this.panel(388, 74, 490, 74, 0x10161a, 0.94);
     this.dialogueNameText = this.text(408, 85, '来客', 13, C.amber);
-    this.dialogueText = this.text(408, 107, '门口传来脚步声，客人正走进店里……', 15, C.text);
+    this.dialogueText = this.text(408, 105, '门口传来脚步声，客人正走进店里……', 14, C.text, {
+      wordWrap: { width: 450, useAdvancedWrap: true }, lineSpacing: 2,
+    }).setMaxLines(2);
     this.guestDetailHint = this.text(858, 85, this.touchMode ? '触碰查看来客详情' : '来客详情 · 悬停', 11, C.muted)
       .setOrigin(1, 0).setVisible(false);
     this.guestInfoZone = this.add.zone(388, 74, 490, 74).setOrigin(0).setDepth(21)
@@ -2253,6 +2317,15 @@ export class ShopScene extends Phaser.Scene {
         : `${definition.category} · 估值 ${definition.baseValue} 文`,
       definition.description,
     ];
+    if (item.owner === ITEM_OWNER.CUSTOMER && this.currentGuest?.role === 'seller') {
+      const selectedQuote = item.instanceId === this.customerWatchItem?.instanceId
+        && Number.isSafeInteger(this.currentTradePrice)
+        ? this.currentTradePrice
+        : this.getSellerAskPrice(item);
+      lines.push(`本店收购价：${selectedQuote} 文/件`);
+    } else if (item.owner === ITEM_OWNER.PLAYER && this.isSaleQuoted(item)) {
+      lines.push(`当前售价：${this.currentTradePrice ?? 0} 文/件`);
+    }
     if (item.repairSeverity) {
       lines.push(`破损程度：${REPAIR_SEVERITY_LABELS[item.repairSeverity] || '未知'}`);
       lines.push(`破损估值：${this.getDamagedValue(item)} 文 · 修好零售 ${this.getRetailPrice({ ...item, repairSeverity: null })} 文`);
@@ -2281,7 +2354,16 @@ export class ShopScene extends Phaser.Scene {
     const role = guest.role === 'seller' ? '出售物品' : guest.role === 'repair' ? '修理委托' : '购买商品';
     const lines = [`${guest.special ? '特别来访' : guest.species} · ${role}`];
     if (guest.role === 'repair') {
-      lines.push(guest.repairStage === 'request' ? '寺子屋机械闹钟 · 轻微破损 · 仅委托修理' : '寺子屋机械闹钟修理委托');
+      const repairItem = this.itemStore.find(guest.repairItemId || this.repairCommission?.itemInstanceId);
+      const repairItemName = repairItem ? this.itemName(repairItem) : guest.repairItemName || '委托物品';
+      if (guest.repairStage === 'request') {
+        const severity = repairItem?.repairSeverity
+          ? REPAIR_SEVERITY_LABELS[repairItem.repairSeverity]
+          : '待检查';
+        lines.push(`${guest.name}委托：${repairItemName} · ${severity}破损 · 仅委托修理`);
+      } else {
+        lines.push(`${guest.name}委托：${repairItemName}修理`);
+      }
       lines.push('轻微修理消耗1点夜间行动；不需要修理材料。');
     } else if (guest.role === 'seller') {
       const currentItem = this.customerWatchItem;
@@ -2290,6 +2372,9 @@ export class ShopScene extends Phaser.Scene {
         : ''}`);
     } else {
       lines.push(`兴趣：${guest.interests.join('、')}`);
+      if (guest.preferredPurchaseItemId) {
+        lines.push(`指定商品：${this.itemName(guest.preferredPurchaseItemId)} · 售价 +${Math.round((guest.preferredPurchaseBonusRate || 0.3) * 100)}%`);
+      }
       lines.push(`剩余预算：${guest.remainingBudget ?? guest.budget} 文`);
     }
     if (guest.canSeeYouki) lines.push('能察觉附着在商品上的妖力。');
@@ -2456,7 +2541,10 @@ export class ShopScene extends Phaser.Scene {
         }
         if (this.currentGuest.role === 'seller' && this.sellerOfferItems.length) {
           this.renderSellerOfferCards();
-          if (this.currentGuest.tutorialId === 'day-three-youki-extraction') {
+          if (this.currentGuest.tutorialId === 'day-one-marisa-materials') {
+            this.counterPrompt.setText('魔理沙带来自然素材 · 稻种 ×1 · 鲜花种子 ×3').setVisible(true);
+            this.actionHint.setText('单件按基准价值收购，或整批收购享受折扣。');
+          } else if (this.currentGuest.tutorialId === 'day-three-youki-extraction') {
             this.counterPrompt.setText('人间之里小贩带来一件随机日用品').setVisible(true);
             this.actionHint.setText('小贩按普通货价出售；紫色纹路表示附着妖力，收购后可在工坊提取。');
           } else if (this.currentGuest.eventType === 'kogasa-umbrella') {
@@ -2467,18 +2555,22 @@ export class ShopScene extends Phaser.Scene {
             this.actionHint.setText('单件按基准价值收购，整批收购享受折扣。');
           }
         } else if (this.currentGuest.role === 'repair') {
+          const repairItem = this.itemStore.find(this.currentGuest.repairItemId
+            || this.repairCommission?.itemInstanceId);
+          const repairItemName = repairItem ? this.itemName(repairItem)
+            : this.currentGuest.repairItemName || '委托物品';
           if (this.currentGuest.repairStage === 'request') {
             this.renderSellerOfferCards();
-            this.counterPrompt.setText('慧音委托修理寺子屋的机械闹钟 · 此物不可买断').setVisible(true);
-            this.actionHint.setText('悬停闹钟查看破损程度，再选择接下修理委托或拒绝。');
+            this.counterPrompt.setText(`${this.currentGuest.name}委托修理${repairItemName} · 此物不可买断`).setVisible(true);
+            this.actionHint.setText(`悬停${repairItemName}查看破损程度，再选择接下修理委托或拒绝。`);
           } else if (this.currentGuest.repairStage === 'return') {
             this.hideSellerOfferCards();
-            this.counterPrompt.setText('机械闹钟已修好 · 慧音来取回').setVisible(true);
-            this.actionHint.setText('确认交还闹钟，完成修理委托。');
+            this.counterPrompt.setText(`${repairItemName}已修好 · ${this.currentGuest.name}来取回`).setVisible(true);
+            this.actionHint.setText(`确认交还${repairItemName}，完成修理委托。`);
           } else {
             this.hideSellerOfferCards();
-            this.counterPrompt.setText('慧音的机械闹钟仍待修理').setVisible(true);
-            this.actionHint.setText('修理委托保留中；修好后慧音会再来取回。');
+            this.counterPrompt.setText(`${this.currentGuest.name}的${repairItemName}仍待修理`).setVisible(true);
+            this.actionHint.setText(`修理委托保留中；修好${repairItemName}后，${this.currentGuest.name}会再来取回。`);
           }
         } else if (this.currentGuest.eventType === 'meiling-food-purchase') {
           this.hideSellerOfferCards();
@@ -2487,7 +2579,12 @@ export class ShopScene extends Phaser.Scene {
         } else if (this.currentGuest.eventType === 'reimu-talisman-request') {
           this.hideSellerOfferCards();
           this.counterPrompt.setText('博丽灵梦来收购灵札').setVisible(true);
-          this.actionHint.setText('从储物柜中将灵札放上柜台完成交付。');
+          this.actionHint.setText('从储物柜中将灵札放上柜台完成交付 · 指定商品售价提高 30%。');
+        } else if (this.currentGuest.preferredPurchaseItemId) {
+          this.hideSellerOfferCards();
+          const preferredName = this.itemName(this.currentGuest.preferredPurchaseItemId);
+          this.counterPrompt.setText(`特别指定：${preferredName} · 售价 +30%`).setVisible(true);
+          this.actionHint.setText(`把${preferredName}放上柜台并确认出售；此件成交收益提高 30%。`);
         } else {
           this.hideSellerOfferCards();
           this.counterPrompt.setText(`来客想买：${this.currentGuest.interests.join('、')}`).setVisible(true);
@@ -2518,6 +2615,14 @@ export class ShopScene extends Phaser.Scene {
     this.currentGuest.remainingBudget ??= this.currentGuest.budget;
     this.currentGuest.purchasesMade ??= 0;
     this.currentGuest.purchasedDefinitionIds ??= [];
+    if (this.currentGuest.npcId==='N026' && this.currentGuest.role==='buyer') {
+      const guest = this.currentGuest;
+      const priority = ['alarmClock','camera'].find(id=>this.stock.some(item=>
+        item.definitionId===id && !item.repairSeverity && salePrice(item,guest)<=guest.remainingBudget));
+      if (priority) guest.demand = {[priority]:1};
+      else { delete guest.demand.alarmClock; delete guest.demand.camera; }
+      guest.interests = Object.keys(guest.demand).map(id=>ITEM_DEFINITIONS[id].name);
+    }
     this.visitorsServed += 1;
     if (this.currentGuest.role === 'seller') {
       this.currentGuest.offerItemIds = this.currentGuest.fixedOfferItemIds
@@ -2527,7 +2632,8 @@ export class ShopScene extends Phaser.Scene {
       this.currentGuest.offerCursor = 0;
       this.currentGuest.offerItemId = this.currentGuest.offerItemIds[0] || null;
       this.sellerOfferItems = this.currentGuest.offerItemIds.map((id) => this.createSellerOfferItem(id, {
-        fixed: ['day-three-youki-extraction', 'day-six-kogasa-unlock'].includes(this.currentGuest.tutorialId),
+        fixed: ['day-one-marisa-materials', 'day-three-youki-extraction', 'day-six-kogasa-unlock']
+          .includes(this.currentGuest.tutorialId),
         forcedYoukiLevel: this.currentGuest.tutorialYoukiItemId === id ? this.currentGuest.tutorialYoukiLevel : 0,
       }));
       this.customerWatchItem = this.sellerOfferItems[0] || null;
@@ -2546,6 +2652,7 @@ export class ShopScene extends Phaser.Scene {
           acquiredAt: null,
         });
         this.currentGuest.repairItemId = clock.instanceId;
+        this.currentGuest.repairItemName = this.itemName(clock);
         this.customerWatchItem = clock;
         this.setAppraisalItem(clock);
       } else {
@@ -2565,7 +2672,7 @@ export class ShopScene extends Phaser.Scene {
   createSellerOfferItem(itemId, { fixed = false, forcedYoukiLevel = 0 } = {}) {
     if (!itemId) return null;
     const definition = ITEM_DEFINITIONS[itemId];
-    const hasYouki = forcedYoukiLevel > 0 || (!fixed && Boolean(definition?.canHoldYouki) && Math.random() < 0.4);
+    const hasYouki = forcedYoukiLevel > 0 || (!fixed && Boolean(definition?.canHoldYouki) && Math.random() < 0.1);
     let repairSeverity = null;
     if (!fixed && definition?.canRepair) {
       const roll = Math.random();
@@ -2577,7 +2684,7 @@ export class ShopScene extends Phaser.Scene {
       owner: ITEM_OWNER.CUSTOMER,
       condition: fixed ? 1 : repairRecipe?.condition ?? 0.45 + Math.random() * 0.5,
       ...(repairSeverity ? { repairSeverity } : {}),
-      youkiLevel: forcedYoukiLevel || (hasYouki ? 1 + Math.floor(Math.random() * 3) : 0),
+      youkiLevel: forcedYoukiLevel || (hasYouki ? (Math.random() < 0.7 ? 1 : Math.random() < 5/6 ? 2 : 3) : 0),
       acquiredAt: null,
     });
   }
@@ -2610,6 +2717,7 @@ export class ShopScene extends Phaser.Scene {
       popularity: this.popularity,
       signboardNotices: normalizeSignboardNotices(this.signboardNotices).filter(Boolean),
       repairCommission: this.repairCommission,
+      inkSeedObtained: this.inkSeedObtained,
       youkiUmbrellaPurchased: this.youkiUmbrellaPurchased,
       talismanDelivered: this.talismanDelivered,
     });
@@ -2781,42 +2889,18 @@ export class ShopScene extends Phaser.Scene {
         ? `按${REPAIR_SEVERITY_LABELS[item.repairSeverity]}破损估值收购；整批收购另有优惠。`
         : '单件按基准价值收购；整批收购按总价优惠。');
     } else {
-      this.dialogueText?.setText(`${this.currentGuest.name}：我想买${definition.name}，这件标价 ${this.currentTradePrice} 文。`);
-      this.actionHint?.setText(`顾客剩余预算 ${this.currentGuest.remainingBudget ?? this.currentGuest.budget} 文 · 按物品当前估值加价 20%。`);
+      const preferred = this.currentGuest.preferredPurchaseItemId === item.definitionId;
+      this.dialogueText?.setText(preferred
+        ? `${this.currentGuest.name}：正是我指定的${definition.name}，这件愿意多付三成，${this.currentTradePrice} 文。`
+        : `${this.currentGuest.name}：我想买${definition.name}，这件标价 ${this.currentTradePrice} 文。`);
+      this.actionHint?.setText(preferred
+        ? `指定商品售价提高 30% · 顾客剩余预算 ${this.currentGuest.remainingBudget ?? this.currentGuest.budget} 文。`
+        : `顾客剩余预算 ${this.currentGuest.remainingBudget ?? this.currentGuest.budget} 文 · 按物品当前估值加价 20%。`);
     }
-  }
-
-  advanceMarisaTutorialToSelling() {
-    const guest = this.currentGuest;
-    if (guest?.tutorialId !== 'day-one-marisa-exchange' || guest.tutorialPhase !== 'buying') return false;
-
-    guest.tutorialPhase = 'selling';
-    guest.role = 'seller';
-    guest.line = '日用品买到了！我还带了山菇、药草、木材、鲜花和花种，想收的话就挑挑看。';
-    guest.offerItemIds = [...guest.tutorialOfferItemIds];
-    guest.offerCursor = 0;
-    guest.offerItemId = guest.offerItemIds[0] || null;
-    this.sellerOfferItems = guest.offerItemIds.map((itemId) => this.createSellerOfferItem(itemId, { fixed: true }));
-    this.customerWatchItem = this.sellerOfferItems[0] || null;
-    this.currentTradePrice = null;
-    this.activeSaleItem = null;
-    this.activeSaleOrigin = null;
-    this.phase = 'presented';
-    this.customerState = 'waiting';
-    this.setAppraisalItem(this.customerWatchItem);
-    this.renderSellerOfferCards();
-    this.dialogueNameText.setText(guest.name);
-    this.dialogueText.setAlpha(1).setText(guest.line);
-    this.counterPrompt.setText('山菇×3 · 药草×2 · 木材×1 · 鲜花×1 · 花种×2 · 可逐件或整批收购').setVisible(true);
-    this.actionHint.setText('这次换你向来客收购商品；可以逐件挑选，也可以整批收购。');
-    this.updateState();
-    this.showToast('魔理沙也带来了自然素材', 1900);
-    return true;
   }
 
   departCustomer() {
     if (!this.currentGuest || this.customerState === 'departing' || this.customerState === 'away') return;
-    if (this.advanceMarisaTutorialToSelling()) return;
     if (this.currentGuest.role === 'repair' && this.currentGuest.repairStage === 'request') {
       const offeredClock = this.itemStore.find(this.currentGuest.repairItemId);
       if (offeredClock?.state === ITEM_STATE.CUSTOMER_HELD) {
@@ -2911,6 +2995,9 @@ export class ShopScene extends Phaser.Scene {
   drawCounterItem() {
     this.sellerOfferLayer = this.add.container(0, 0).setDepth(16).setVisible(false);
     this.sellerOfferCards = [];
+    this.sellerOfferPagerControls = [];
+    this.sellerOfferPage = 0;
+    this.sellerOfferPageSignature = null;
     this.customerWatch = null;
   }
 
@@ -2926,6 +3013,8 @@ export class ShopScene extends Phaser.Scene {
     if (!this.sellerOfferLayer) return;
     for (const card of this.sellerOfferCards || []) card.destroy();
     this.sellerOfferCards = [];
+    for (const control of this.sellerOfferPagerControls || []) control.destroy();
+    this.sellerOfferPagerControls = [];
     this.customerWatch = null;
     const repairInspectionOnly = this.currentGuest?.role === 'repair' && this.phase === 'presented';
     const sourceItems = repairInspectionOnly ? [this.customerWatchItem].filter(Boolean) : this.sellerOfferItems;
@@ -2940,68 +3029,108 @@ export class ShopScene extends Phaser.Scene {
       groupedTrayItems.get(groupKey).push(item);
     }
     const trayGroups = [...groupedTrayItems.values()];
-    const compactCards = trayGroups.length >= 4;
-    const cardWidth = compactCards ? 108 : 138;
-    const cardGap = compactCards ? 8 : 8;
-    const rowStartX = trayGroups.length >= 3 ? 804 : trayGroups.length === 2 ? 880 : 958;
-    const cardEntries = trayGroups.map((items, index) => ({
+    const offerSignature = outstanding.map((item) => item.instanceId).join('|');
+    if (offerSignature !== this.sellerOfferPageSignature) {
+      this.sellerOfferPage = 0;
+      this.sellerOfferPageSignature = offerSignature;
+    }
+    const { x: counterX, y: counterY, width: counterWidth, pageSize, cardWidth, cardHeight, gap: cardGap }
+      = SELLER_OFFER_COUNTER;
+    const pageCount = Math.max(1, Math.ceil(trayGroups.length / pageSize));
+    this.sellerOfferPage = Phaser.Math.Clamp(this.sellerOfferPage || 0, 0, pageCount - 1);
+    const pageStart = this.sellerOfferPage * pageSize;
+    const visibleTrayGroups = trayGroups.slice(pageStart, pageStart + pageSize);
+    const visibleRowWidth = visibleTrayGroups.length * cardWidth
+      + Math.max(0, visibleTrayGroups.length - 1) * cardGap;
+    const rowStartX = counterX + Math.floor((counterWidth - visibleRowWidth) / 2);
+    const cardEntries = visibleTrayGroups.map((items, index) => ({
       item: items[0],
       quantity: items.length,
       isPrepared: false,
       x: rowStartX + index * (cardWidth + cardGap),
-      y: 394,
+      y: counterY,
     }));
     if (preparedItem) cardEntries.push({ item: preparedItem, quantity: 1, isPrepared: true, x: 990, y: 516 });
+
+    if (pageCount > 1) {
+      const addPagerButton = (x, label, enabled, pageDelta) => {
+        const button = this.add.container(x, counterY + Math.floor((cardHeight - 34) / 2));
+        const background = this.add.graphics();
+        background.fillStyle(enabled ? 0x30211c : 0x211a16, 0.98)
+          .fillRoundedRect(0, 0, 24, 34, 3);
+        background.lineStyle(1, enabled ? C.amber : C.line, enabled ? 0.96 : 0.5)
+          .strokeRoundedRect(0.5, 0.5, 23, 33, 3);
+        const arrow = this.add.text(12, 4, label, {
+          fontFamily: FONT, fontSize: '20px', fontStyle: 'bold',
+          color: enabled ? '#e8e0cd' : '#756657',
+        }).setOrigin(0.5, 0);
+        button.add([background, arrow]);
+        if (enabled) {
+          const hitZone = this.add.zone(0, 0, 24, 34).setOrigin(0)
+            .setInteractive({ useHandCursor: true });
+          hitZone.on('pointerdown', () => {
+            this.sellerOfferPage += pageDelta;
+            this.renderSellerOfferCards();
+          });
+          button.add(hitZone);
+        }
+        this.sellerOfferLayer.add(button);
+        this.sellerOfferPagerControls.push(button);
+      };
+
+      addPagerButton(counterX, '‹', this.sellerOfferPage > 0, -1);
+      addPagerButton(counterX + counterWidth - 24, '›', this.sellerOfferPage < pageCount - 1, 1);
+      const firstVisible = pageStart + 1;
+      const lastVisible = Math.min(pageStart + visibleTrayGroups.length, trayGroups.length);
+      const pageLabel = this.add.text(counterX + counterWidth / 2, counterY - 18,
+        `${firstVisible}–${lastVisible} / ${trayGroups.length} 类`, {
+          fontFamily: FONT, fontSize: '10px', color: '#b7a58e',
+        }).setOrigin(0.5, 0);
+      this.sellerOfferLayer.add(pageLabel);
+      this.sellerOfferPagerControls.push(pageLabel);
+    }
 
     for (const { item, quantity, isPrepared, x, y } of cardEntries) {
       const definition = this.itemDefinition(item);
       const aura = item.youkiLevel > 0;
-      const iconX = compactCards && !isPrepared ? 23 : 29;
-      const textX = compactCards && !isPrepared ? 45 : 58;
-      const visibleCardWidth = compactCards && !isPrepared ? cardWidth : 138;
+      const iconX = 21;
+      const textX = 42;
+      const visibleCardWidth = cardWidth;
       const card = this.add.container(x, y);
       const g = this.add.graphics();
-      g.fillStyle(0x30211c, 0.98).fillRect(0, 0, visibleCardWidth, 72);
-      g.lineStyle(2, aura ? 0xb879d8 : 0xb28a4c, 1).strokeRect(1, 1, visibleCardWidth - 2, 70);
+      g.fillStyle(0x30211c, 0.96).fillRoundedRect(0, 0, visibleCardWidth, cardHeight, 4);
+      g.lineStyle(2, aura ? 0xb879d8 : 0xb28a4c, 1).strokeRoundedRect(1, 1, visibleCardWidth - 2, cardHeight - 2, 4);
       card.add(g);
       if (definition.sprite && this.textures.exists(definition.sprite.atlas)) {
-        this.addItemArtwork(card, definition, iconX, 36, compactCards && !isPrepared ? 40 : 48, 0);
+        this.addItemArtwork(card, definition, iconX, 28, 32, 0);
       } else {
         const icon = this.add.graphics();
         this.drawInventoryIcon(icon, definition.icon, 0, 0);
-        icon.setPosition(iconX, 36).setScale(compactCards && !isPrepared ? 0.52 : 0.62);
+        icon.setPosition(iconX, 28).setScale(0.42);
         card.add(icon);
       }
-      card.add(this.add.text(textX, 15, definition.name, {
-        fontFamily: FONT, fontSize: definition.name.length > (compactCards && !isPrepared ? 4 : 6) ? '9px' : '11px',
+      card.add(this.add.text(textX, 8, definition.name, {
+        fontFamily: FONT, fontSize: definition.name.length > 4 ? '9px' : '10px',
         color: '#e8e0cd', fontStyle: 'bold',
-      }));
-      const offerLabel = repairInspectionOnly ? '轻微破损 · 仅修理'
-        : item.repairSeverity
-          ? `${REPAIR_SEVERITY_LABELS[item.repairSeverity]}破损 ${this.getSellerAskPrice(item)}文`
-          : `${definition.baseValue} 文/件`;
-      card.add(this.add.text(textX, 39, offerLabel, {
-        fontFamily: FONT, fontSize: compactCards && !isPrepared ? '9px' : '10px', color: '#e2b86f',
-      }));
+        wordWrap: { width: visibleCardWidth - textX - 6, useAdvancedWrap: true },
+      }).setMaxLines(2));
       if (item.youkiLevel > 0 && !repairInspectionOnly) {
         const auraMarks = this.add.graphics();
         auraMarks.lineStyle(2, 0xb879d8, 0.96);
         for (let trace = 0; trace < item.youkiLevel; trace += 1) {
-          auraMarks.lineBetween(iconX - 13 + trace * 6, 52, iconX + 2 + trace * 6, 20);
+          auraMarks.lineBetween(iconX - 10 + trace * 5, 39, iconX + 2 + trace * 5, 17);
         }
         card.add(auraMarks);
       }
-      if (quantity > 1) {
-        card.add(this.add.text(textX, 55, `× ${quantity} 件`, {
-          fontFamily: FONT, fontSize: compactCards && !isPrepared ? '9px' : '10px', color: '#b8d19b',
-        }));
-      }
-      card.setSize(visibleCardWidth, 72).setData('sellerOfferCard', true)
+      card.add(this.add.text(textX, cardHeight - 18, `× ${quantity}`, {
+        fontFamily: FONT, fontSize: '10px', color: '#b8d19b',
+      }));
+      card.setSize(visibleCardWidth, cardHeight).setData('sellerOfferCard', true)
         .setData('sellerOfferItem', item)
         .setData('sellerOfferQuantity', quantity)
         .setData('itemInstanceId', item.instanceId)
         .setData('origin', { x, y });
-      card.setInteractive(this.containerHitArea(visibleCardWidth, 72), Phaser.Geom.Rectangle.Contains);
+      card.setInteractive(this.containerHitArea(visibleCardWidth, cardHeight), Phaser.Geom.Rectangle.Contains);
       card.on('pointerover', (pointer) => this.showItemHoverDetail(item, pointer, card));
       card.on('pointermove', (pointer) => this.moveHoverDetail(pointer, card));
       card.on('pointerdown', (pointer) => {
@@ -3012,7 +3141,7 @@ export class ShopScene extends Phaser.Scene {
       });
       if (!isPrepared && this.phase === 'presented') {
         if (!repairInspectionOnly) this.input.setDraggable(card);
-      } else card.disableInteractive();
+      } else if (!isPrepared) card.disableInteractive();
       this.sellerOfferLayer.add(card);
       this.sellerOfferCards.push(card);
       if (isPrepared) this.customerWatch = card;
@@ -3039,7 +3168,12 @@ export class ShopScene extends Phaser.Scene {
     for (const card of this.stockCards || []) card.destroy();
     this.stockCards = [];
     for (const item of this.stock) {
-      if (!this.isSaleQuoted(item)) this.stockCards.push(this.createItemCard(item, STOCK_GRID, 'stock'));
+      if (this.isSaleQuoted(item)) continue;
+      const stack = this.stock.filter(i=>!this.isSaleQuoted(i) && canStack(item,i) && i.column===item.column && i.row===item.row);
+      if (stack.length && stack[0]!==item) continue;
+      const card = this.createItemCard(item, STOCK_GRID, 'stock');
+      if (stack.length>1) card.add(this.add.text(2,2,'×'+stack.length,{fontSize:'12px',backgroundColor:'#30211c'}));
+      this.stockCards.push(card);
     }
     if (this.stockCapacityText) {
       this.stockCapacityText.setText(`占用 ${this.countCells(this.stock)} / ${STOCK_GRID.columns * STOCK_GRID.rows} 格`);
@@ -3070,7 +3204,11 @@ export class ShopScene extends Phaser.Scene {
   }
 
   countCells(items) {
-    return items.reduce((total, item) => total + this.getFootprint(item).cells.length, 0);
+    const cells = new Set();
+    for (const item of items) for (const [x,y] of this.getFootprint(item).cells) {
+      cells.add([item.column+x,item.row+y].join(','));
+    }
+    return cells.size;
   }
 
   gridStep(grid) {
@@ -3099,6 +3237,7 @@ export class ShopScene extends Phaser.Scene {
     const occupied = new Set();
     for (const other of items) {
       if (other === ignoreItem) continue;
+      if (canStack(item,other) && other.column===column && other.row===row) continue;
       const otherShape = this.getFootprint(other);
       for (const [x, y] of otherShape.cells) occupied.add(`${other.column + x},${other.row + y}`);
     }
@@ -3106,6 +3245,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   findFreePlacement(items, item, grid) {
+    const stack = items.find(other=>canStack(item,other) && other!==item);
+    if (stack && this.canPlaceItem(items,item,stack.column,stack.row,grid)) return {column:stack.column,row:stack.row};
     for (let row = 0; row < grid.rows; row += 1) {
       for (let column = 0; column < grid.columns; column += 1) {
         if (this.canPlaceItem(items, item, column, row, grid)) return { column, row };
@@ -3329,13 +3470,18 @@ export class ShopScene extends Phaser.Scene {
         return;
       }
       const definition = this.itemDefinition(item);
-      if (!this.currentGuest.interests.includes(definition.category)) {
+      if (!accepts(this.currentGuest,item)) {
         this.restoreItemToOrigin(data);
-        this.showToast(`${this.currentGuest.name}对${definition.category}没有购买意向`, 1800);
+        this.showToast(`${this.currentGuest.name}本次不再需要${definition.name}`, 1800);
         return;
       }
-      const retailPrice = this.getRetailPrice(item);
-      const price = Math.min(retailPrice, this.currentGuest.remainingBudget ?? this.currentGuest.budget);
+      const retailPrice = this.getVisitorSalePrice(item);
+      const price = retailPrice;
+      if (price > (this.currentGuest.remainingBudget ?? this.currentGuest.budget)) {
+        this.restoreItemToOrigin(data);
+        this.showToast('预算不足，请换一件商品', 1800);
+        return;
+      }
       const reservation = this.tradeService.quoteSale(item, price);
       if (!reservation.ok) {
         this.restoreItemToOrigin(data);
@@ -3869,8 +4015,10 @@ export class ShopScene extends Phaser.Scene {
       owner: ITEM_OWNER.CUSTOMER,
     });
     this.repairCommission = {
-      requester: '上白泽慧音',
+      requester: guest.name,
       itemInstanceId: item.instanceId,
+      itemDefinitionId: item.definitionId,
+      itemName: this.itemName(item),
       status: 'accepted',
       severity: 'light',
       acceptedDay: this.day,
@@ -3885,22 +4033,24 @@ export class ShopScene extends Phaser.Scene {
       startedDay: this.day,
     });
     guest.repairStage = 'followup';
-    guest.line = '谢谢你帮忙修理寺子屋的闹钟，我明天再来取。';
+    guest.line = `谢谢你帮我修理${this.itemName(item)}，我之后再来取。`;
     guest.repairItemId = null;
     this.customerWatchItem = null;
     this.sellerOfferItems = [];
     this.currentTradePrice = null;
     this.phase = 'sold';
     this.dialogueText.setText(guest.line);
-    this.actionHint.setText('委托已接下 · 闹钟已锁定，只能修复后交还。');
+    this.actionHint.setText(`委托已接下 · ${this.itemName(item)}已锁定，只能修复后交还。`);
     this.departCustomer();
-    this.showToast('已接下慧音的机械闹钟修理委托', 2000);
+    this.showToast(`已接下${guest.name}的${this.itemName(item)}修理委托`, 2000);
   }
 
   returnRepairCommission() {
-    const item = this.itemStore.find(this.repairCommission?.itemInstanceId);
+    const commission = this.repairCommission;
+    const commissionItemId = commission?.itemInstanceId;
+    const item = this.itemStore.find(commissionItemId);
     if (this.repairCommission?.status !== 'ready' || !item || item.state !== ITEM_STATE.REPAIRING) {
-      this.showToast('闹钟尚未修好 · 仍保留在工坊', 1800);
+      this.showToast('委托物品尚未修好 · 仍保留在工坊', 1800);
       this.updateState();
       return;
     }
@@ -3908,14 +4058,17 @@ export class ShopScene extends Phaser.Scene {
       expectedState: ITEM_STATE.REPAIRING,
       owner: null,
     });
+    this.signboardNotices = normalizeSignboardNotices(this.signboardNotices).map((notice) => (
+      notice?.action === 'repair-complete' && notice.commissionItemId === commissionItemId ? null : notice
+    ));
     this.repairCommission = null;
     this.currentGuest.repairStage = 'followup';
-    this.currentGuest.line = '谢谢你修好了寺子屋的闹钟，我这就带回去。';
+    this.currentGuest.line = `谢谢你修好了${this.itemName(item)}，我这就带回去。`;
     this.phase = 'sold';
     this.dialogueText.setText(this.currentGuest.line);
-    this.actionHint.setText('机械闹钟已交还慧音 · 修理委托完成。');
+    this.actionHint.setText(`${this.itemName(item)}已交还${commission.requester || '委托人'} · 修理委托完成。`);
     this.departCustomer();
-    this.showToast('闹钟已交还慧音 · 修理委托完成', 2000);
+    this.showToast(`${this.itemName(item)}已交还${commission.requester || '委托人'}`, 2000);
   }
 
   activate(id) {
@@ -3945,6 +4098,7 @@ export class ShopScene extends Phaser.Scene {
             owner: ITEM_OWNER.CUSTOMER,
           });
         }
+        this.appraiseOffer(item);
         return { itemOrId: item.instanceId, placement: offer.placement, definitionId: offer.definitionId };
       });
       const result = this.tradeService.purchaseBatch({
@@ -3970,6 +4124,7 @@ export class ShopScene extends Phaser.Scene {
         return;
       }
 
+      if (result.items.some(i=>i.definitionId==='inkGrassSeed')) this.inkSeedObtained = true;
       const boughtNames = result.items.map((item) => this.itemName(item));
       const boughtKogasaUmbrella = this.currentGuest.eventType === 'kogasa-umbrella'
         ? this.recordKogasaUmbrellaPurchase(result.items[0])
@@ -4021,6 +4176,7 @@ export class ShopScene extends Phaser.Scene {
         this.updateState();
         return;
       }
+      if (item.definitionId==='inkGrassSeed') this.inkSeedObtained = true;
       const boughtKogasaUmbrella = this.recordKogasaUmbrellaPurchase(item);
       this.popularity += 1;
       this.cashText.setText(`${this.tradeService.balance.toLocaleString('zh-CN')} 文`);
@@ -4160,10 +4316,8 @@ export class ShopScene extends Phaser.Scene {
         this.phase = 'declined';
         this.dialogueText.setText(`${this.currentGuest?.name || '来客'}：好吧，我再去别家看看。`);
         this.actionHint.setText('交易结束，没有发生资金变化。');
-        const continuesTutorialVisit = this.currentGuest?.tutorialId === 'day-one-marisa-exchange'
-          && this.currentGuest.tutorialPhase === 'buying';
         this.departCustomer();
-        if (!continuesTutorialVisit) this.showToast('来客离店 · 没有发生交易', 1700);
+        this.showToast('来客离店 · 没有发生交易', 1700);
       }
     }
     this.updateState();
@@ -4195,7 +4349,7 @@ export class ShopScene extends Phaser.Scene {
       }
       if (button.id === 'decline') button.enabled = ['presented', 'prepared', 'sellPrepared'].includes(this.phase);
       if (button.id === 'buy') button.label.setText(isRepairGuest
-        ? this.currentGuest.repairStage === 'request' ? '接下修理' : this.currentGuest.repairStage === 'return' ? '交还闹钟' : '待修复'
+        ? this.currentGuest.repairStage === 'request' ? '接下修理' : this.currentGuest.repairStage === 'return' ? '交还物品' : '待修复'
         : this.activeSaleItem || this.currentGuest?.role === 'buyer' ? '确认出售' : '单件收购');
       if (button.id === 'decline') button.label.setText(isRepairGuest
         ? this.currentGuest.repairStage === 'request' ? '拒绝委托' : this.currentGuest.repairStage === 'return' ? '稍后交还' : '送客'
@@ -4214,12 +4368,16 @@ export class ShopScene extends Phaser.Scene {
   }
 
   describeState() {
+    const activeRepairItem = this.itemStore.find(this.currentGuest?.repairItemId
+      || this.repairCommission?.itemInstanceId);
+    const activeRepairItemName = activeRepairItem ? this.itemName(activeRepairItem)
+      : this.currentGuest?.repairItemName || this.repairCommission?.itemName || '委托物品';
     const phaseText = {
       arriving: '来客来到柜台前。',
       presented: this.currentGuest?.role === 'repair'
-        ? this.currentGuest.repairStage === 'request' ? '慧音提出修理寺子屋的机械闹钟；物品轻微破损，不能买断。'
-          : this.currentGuest.repairStage === 'return' ? '修理已完成，慧音来取回机械闹钟。'
-            : '机械闹钟委托仍在等待修理。'
+        ? this.currentGuest.repairStage === 'request' ? `${this.currentGuest.name}提出修理${activeRepairItemName}；物品不能买断。`
+          : this.currentGuest.repairStage === 'return' ? `${this.currentGuest.name}来取回修好的${activeRepairItemName}。`
+            : `${this.currentGuest.name}的${activeRepairItemName}仍在等待修理。`
         : this.currentGuest?.role === 'seller' ? `${this.currentGuest.name}把 ${this.sellerOfferItems.length} 件商品都摆在柜台上，可逐件收购或整批收购。`
         : `${this.currentGuest?.name || '来客'}在寻找${this.currentGuest?.interests.join('、') || '商品'}。`,
       prepared: `${this.customerWatchItem ? this.itemName(this.customerWatchItem) : '来客商品'}已放上交易柜台，收购价 ${this.currentTradePrice || 0} 文。`,
@@ -4320,7 +4478,8 @@ export class ShopScene extends Phaser.Scene {
             return;
           }
           this.customerWatchItem = item;
-            this.currentTradePrice = this.getSellerAskPrice(item);
+          this.appraiseOffer(item);
+          this.currentTradePrice = this.getSellerAskPrice(item);
           this.phase = 'prepared';
           this.renderSellerOfferCards();
           this.counterPrompt.setVisible(false);

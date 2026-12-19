@@ -18,7 +18,7 @@ function createStore() {
 }
 
 function createAppraisedCustomerWatch(store) {
-  const item = store.create('watch', {
+  const item = store.create('pocketWatch', {
     owner: ITEM_OWNER.CUSTOMER_REIMU,
     state: ITEM_STATE.CUSTOMER_HELD,
   });
@@ -36,7 +36,7 @@ test('definitions carry separated catalog data and occupied-cell footprints', ()
     assert.ok(definition.name);
     assert.ok(definition.description);
     assert.ok(definition.icon);
-    assert.ok(definition.baseValue > 0);
+    assert.ok(definition.questOnly ? definition.baseValue === 0 : definition.baseValue > 0);
     assert.ok(definition.category);
     assert.ok(definition.footprint.width > 0);
     assert.ok(definition.footprint.height > 0);
@@ -76,7 +76,7 @@ test('quote is read-only and purchase transfers the same customer instance to in
 
 test('an unappraised customer item cannot be purchased through the transaction service', () => {
   const store = createStore();
-  const item = store.create('watch', {
+  const item = store.create('pocketWatch', {
     owner: ITEM_OWNER.CUSTOMER_REIMU,
     state: ITEM_STATE.CUSTOMER_HELD,
   });
@@ -121,7 +121,7 @@ test('purchase preflight failures leave both balance and item placement unchange
 
 test('inventory and display moves keep one shared instance and update state', () => {
   const store = createStore();
-  const item = store.create('fan', { state: ITEM_STATE.PLAYER_INVENTORY, column: 1, row: 2 });
+  const item = store.create('wood', { state: ITEM_STATE.PLAYER_INVENTORY, column: 1, row: 2 });
   const trade = new TradeService(store, 1000);
 
   store.transition(item, ITEM_STATE.DISPLAY_CASE, { column: 0, row: 1 });
@@ -139,19 +139,19 @@ test('inventory and display moves keep one shared instance and update state', ()
 
 test('rotation and flipping preserve the existing grid footprint behavior', () => {
   const store = createStore();
-  const pen = store.create('pen', { state: ITEM_STATE.PLAYER_INVENTORY });
+  const pen = store.create('lantern', { state: ITEM_STATE.PLAYER_INVENTORY });
   assert.deepEqual(getItemFootprint(pen), {
     width: 1,
-    height: 3,
-    cells: [[0, 0], [0, 1], [0, 2]],
+    height: 2,
+    cells: [[0, 0], [0, 1]],
   });
   rotateItem(pen, 1);
   assert.deepEqual(getItemFootprint(pen), {
-    width: 3,
+    width: 2,
     height: 1,
-    cells: [[2, 0], [1, 0], [0, 0]],
+    cells: [[1, 0], [0, 0]],
   });
-  const fan = store.create('fan', { state: ITEM_STATE.PLAYER_INVENTORY });
+  const fan = store.create('wood', { state: ITEM_STATE.PLAYER_INVENTORY });
   flipItem(fan);
   assert.deepEqual(getItemFootprint(fan), {
     width: 2,
@@ -162,7 +162,7 @@ test('rotation and flipping preserve the existing grid footprint behavior', () =
 
 test('sale quote and cancellation leave inventory, owner, location and grid transform unchanged', () => {
   const store = createStore();
-  const item = store.create('crystal', {
+  const item = store.create('magicCrystal', {
     state: ITEM_STATE.PLAYER_INVENTORY,
     column: 4,
     row: 2,
@@ -195,7 +195,7 @@ test('sale quote and cancellation leave inventory, owner, location and grid tran
 test('sold and disassembled instances cannot be sold or processed a second time', () => {
   const store = createStore();
   const trade = new TradeService(store, 1000);
-  const soldItem = store.create('book', { state: ITEM_STATE.PLAYER_INVENTORY });
+  const soldItem = store.create('oldBook', { state: ITEM_STATE.PLAYER_INVENTORY });
   const sale = trade.quoteSale(soldItem, 1200);
   assert.equal(trade.sell(soldItem.instanceId, 1200).ok, true);
   assert.equal(soldItem.state, ITEM_STATE.SOLD);
@@ -204,7 +204,7 @@ test('sold and disassembled instances cannot be sold or processed a second time'
   assert.equal(store.at(ITEM_LOCATION.INVENTORY).length, 0);
   assert.equal(trade.balance, 2200);
 
-  const dismantledItem = store.create('watch', { state: ITEM_STATE.PLAYER_INVENTORY });
+  const dismantledItem = store.create('pocketWatch', { state: ITEM_STATE.PLAYER_INVENTORY });
   store.transition(dismantledItem, ITEM_STATE.DISMANTLING);
   store.transition(dismantledItem, ITEM_STATE.DISASSEMBLED, { owner: null });
   assert.equal(dismantledItem.state, ITEM_STATE.DISASSEMBLED);
@@ -215,8 +215,8 @@ test('sold and disassembled instances cannot be sold or processed a second time'
 
 test('illegal direct state transitions and duplicate instance identifiers are rejected', () => {
   const store = createStore();
-  const item = store.create('watch', { state: ITEM_STATE.PLAYER_INVENTORY, instanceId: 'stable-id' });
-  assert.throws(() => store.create('fan', { instanceId: 'stable-id' }), /Duplicate item instanceId/);
+  const item = store.create('pocketWatch', { state: ITEM_STATE.PLAYER_INVENTORY, instanceId: 'stable-id' });
+  assert.throws(() => store.create('wood', { instanceId: 'stable-id' }), /Duplicate item instanceId/);
   assert.throws(() => store.transition(item, ITEM_STATE.APPRAISING), /Illegal item transition/);
   assert.equal(item.state, ITEM_STATE.PLAYER_INVENTORY);
 });
