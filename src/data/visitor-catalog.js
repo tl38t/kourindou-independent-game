@@ -184,10 +184,9 @@ function makeReimuTalismanVisit(day, serial, random) {
   guest.interests = ['灵札'];
   guest.preferredPurchaseItemId = 'talisman';
   guest.preferredPurchaseBonusRate = 0.3;
-  guest.budget = preferredPurchaseBudget('talisman');
   guest.remainingBudget = guest.budget;
   guest.purchaseLimit = 1;
-  guest.line = '我来收一枚灵札。做好了的话，就卖给我吧；灵札是我指定的物品，我愿意多付三成。';
+  guest.line = '解决红雾要用三张灵札，麻烦你一起卖给我吧。';
   return guest;
 }
 
@@ -332,6 +331,11 @@ function makeMeilingFoodVisit(day, serial, random) {
 export function createDailyVisitors(options) {
   const {day, random = Math.random, inkSeedObtained = false} = options;
   const queue = schedule(options);
+  // A repair follow-up must not displace a scheduled story delivery.
+  if(day>=14 && day<=24 && day%2===0 && !options.talismanDelivered &&
+      !queue.some(g=>g.eventType==='reimu-talisman-request')) {
+    queue.push(makeReimuTalismanVisit(day, 89, random));
+  }
   if(day>=6 && random()<0.25) queue.push(makeVisit(maid,day,91,random,false,[],'buyer'));
   if(day===18 && !inkSeedObtained) {
     const farmer = makeVisit(ordinary[0],day,90,random,false,[],'seller');
@@ -339,6 +343,37 @@ export function createDailyVisitors(options) {
     farmer.eventType = 'ink-seed-guarantee';
     farmer.line = '这粒墨染草种子给你留着，今天一百文。';
     queue.unshift(farmer);
+  }
+  const story = options.story;
+  if (!story) return queue;
+  const removeRandom = id => {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const guest = queue[i];
+      if (guest.npcId === id && !guest.eventType && guest.role !== 'repair') queue.splice(i, 1);
+    }
+  };
+  if (day >= 10 && story.garlic < 5) {
+    removeRandom('N009');
+    if ((day - 10) % 3 === 0) {
+      const teacher = makeVisit(specials.find(p => p.npcId === 'N009'), day, 92, random, true, [], 'buyer');
+      const count = 5 - story.garlic;
+      const gift = !story.seedGift;
+      queue.unshift({...teacher, preferredPurchaseItemId: null, preferredPurchaseBonusRate: 0,
+        role: gift ? 'story' : 'buyer', eventType: gift ? 'garlic-gift' : 'garlic-order',
+        demand: gift ? null : {onion: count}, interests: ['大蒜'], purchaseLimit: count,
+        budget: count * 90, remainingBudget: count * 90,
+        line: gift ? '听说大蒜能驱赶吸血鬼。送你两粒蒜种，三天后我来收，一共要五头。'
+          : `还差 ${count} 头大蒜，每头 90 文。三天后我再来。`});
+    }
+  }
+  if (day >= 15 && (day <= 23 || (story.endless && story.furnace !== 'none')) && day % 2 && story.furnace !== 'delivered') {
+    removeRandom('N007');
+    const witch = makeVisit(specials.find(p => p.npcId === 'N007'), day, 93, random, true, [], 'buyer');
+    const line = {none: '八卦炉坏了，能帮我修修吗？报价 900 文，取件时按当日预算付。',
+      accepted: '凑齐旧齿轮、精密发条、铁锭和铜锭，就能动工了。', working: '再修一个晚上就好了吧？',
+      ready: `八卦炉修好了？报价 900 文，今天我能付 ${witch.budget} 文。`};
+    queue.unshift({...witch, role: 'story', eventType: 'furnace-order', demand: null,
+      interests: ['八卦炉'], preferredPurchaseItemId: null, line: line[story.furnace]});
   }
   return queue;
 }

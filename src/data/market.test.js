@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {GOODS,WALLETS} from './economy-sheet.js';
 import {ITEM_DEFINITIONS as goods, ECONOMY, INITIAL_STOCK, INITIAL_DISPLAY_STOCK} from './catalog.js';
-import {ordinary,specials,accepts,salePrice,appraisal,canStack} from './market.js';
+import {ordinary,specials,accepts,salePrice,saleTerms,appraisal,canStack} from './market.js';
 import {createDailyVisitors,createSellerManifest} from './visitor-catalog.js';
 import {ItemStore,ITEM_OWNER,ITEM_STATE} from './item-model.js';
 import {TradeService} from './trade-service.js';
@@ -12,6 +12,35 @@ function randomStream() {
   return ()=>((n=(Math.imul(n,1664525)+1013904223)>>>0)/4294967296);
 }
 const item = definitionId=>({definitionId});
+test('sales use remaining cash without changing demand, wallet or the listed price',()=>{
+  const tea=item('teaLeaf');
+  for (const [remainingBudget,price,label] of [[120,96,'确认出售'],[96,96,'确认出售'],[12,12,'低价出售'],[0,0,'确认赠送']]) {
+    const guest={budget:120,remainingBudget,demand:{teaLeaf:1}};
+    assert.deepEqual(saleTerms(tea,guest),{listed:96,price,difference:96-price,label,delivery:false});
+    assert.equal(guest.remainingBudget,remainingBudget);
+    assert.ok(!accepts(guest,item('camera')));
+    assert.ok(!accepts({...guest,purchasedDefinitionIds:['teaLeaf']},tea));
+  }
+});
+test('free quote can be withdrawn and confirmed exactly once',()=>{
+  const store=new ItemStore(),trade=new TradeService(store,1200);
+  const tea=store.create('teaLeaf');
+  const quote=trade.quoteSale(tea,0);
+  assert.ok(trade.cancelSale(tea,quote.origin).ok);
+  assert.equal(tea.state,ITEM_STATE.PLAYER_INVENTORY);
+  assert.ok(trade.quoteSale(tea,0).ok);
+  assert.ok(trade.sell(tea,0).ok);
+  assert.ok(!trade.sell(tea,0).ok);
+  assert.equal(trade.balance,1200);
+});
+test('the three-sheet order uses the buyer wallet and the normal preferred price',()=>{
+  const guest={eventType:'reimu-talisman-request',budget:600,remainingBudget:600,preferredPurchaseItemId:'talisman'};
+  const others = ['良品','上品'].map(quality=>({definitionId:'talisman',quality}));
+  const quote=saleTerms(item('talisman'),guest,others);
+  assert.equal(quote.listed,936+1076+1217);
+  assert.equal(quote.price,600);
+  assert.equal(saleTerms(item('talisman'),{...guest,remainingBudget:390},others).price,390);
+});
 test('all workbook entries and starting assets match the configured economy',()=>{
   assert.equal(Object.keys(goods).length,43);
   for(const [key,row] of Object.entries(GOODS)){

@@ -1,5 +1,5 @@
 export const CAMPAIGN_RULES = Object.freeze({
-  totalDays: 28,
+  totalDays: 24,
   redMistStartDay: 8,
   middleStageStartDay: 15,
   lateStageStartDay: 22,
@@ -13,7 +13,7 @@ const STAGES = Object.freeze([
   'late-red-mist',
 ]);
 
-export function getCampaignState(day) {
+export function getCampaignState(day, endless = false) {
   const safeDay = Math.max(1, Math.floor(Number(day) || 1));
   const stage = safeDay >= CAMPAIGN_RULES.lateStageStartDay ? STAGES[3]
     : safeDay >= CAMPAIGN_RULES.middleStageStartDay ? STAGES[2]
@@ -24,9 +24,14 @@ export function getCampaignState(day) {
     day: safeDay,
     week: Math.floor((safeDay - 1) / 7) + 1,
     dayOfWeek: ((safeDay - 1) % 7) + 1,
-    stageId: stage,
-    redMistStarted: safeDay >= CAMPAIGN_RULES.redMistStartDay,
+    stageId: endless ? 'endless' : stage,
+    redMistStarted: !endless && safeDay >= CAMPAIGN_RULES.redMistStartDay,
     deadlineDay: CAMPAIGN_RULES.deliveryDeadlineDay,
-    deadlineReached: safeDay >= CAMPAIGN_RULES.deliveryDeadlineDay,
+    deadlineReached: !endless && safeDay >= CAMPAIGN_RULES.deliveryDeadlineDay,
   });
+}
+
+export function resolveEnding(talismans, furnace) {
+  const delivered = furnace === 'delivered';
+  return talismans ? (delivered ? 'C' : 'A') : (delivered ? 'B' : 'failure');
 }

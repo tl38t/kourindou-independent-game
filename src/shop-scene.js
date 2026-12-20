@@ -1,4 +1,5 @@
-import { accepts, appraisal, salePrice, canStack } from './data/market.js';
+import { restoreTalismanJobs, harvest, planBatch, repairPayment } from './data/production.js';
+import { accepts, appraisal, saleTerms, canStack } from './data/market.js';
 import Phaser from 'phaser';
 import { assetUrl } from './asset-url.js';
 import {
@@ -24,7 +25,7 @@ import {
 } from './data/item-model.js';
 import { TradeService } from './data/trade-service.js';
 import { SAVE_KEY } from './data/save-storage.js';
-import { getCampaignState } from './data/campaign-schedule.js';
+import { CAMPAIGN_RULES, getCampaignState, resolveEnding } from './data/campaign-schedule.js';
 import {
   getTimeOfDay,
   getWeatherForDay,
@@ -44,7 +45,7 @@ const GARDEN_ASSET_WIDTH = 1376;
 const GARDEN_ASSET_HEIGHT = 768;
 const GARDEN_PLOT_COUNT = 4;
 const NIGHT_ACTION_POINT_BUDGET = 2;
-const GARDEN_SEED_IDS = Object.freeze(['riceSeed', 'flowerSeed', 'inkGrassSeed']);
+const GARDEN_SEED_IDS = Object.freeze(['riceSeed', 'flowerSeed', 'onionSeed', 'inkGrassSeed']);
 const SHOP_BACKGROUND_ZOOM = 1.5;
 const SHOP_BACKGROUND_OFFSET_Y = 130;
 const CUSTOMER_POSE = { x: 402, y: 190, cropHeight: 330, scale: 0.9 };
@@ -248,19 +249,23 @@ export class ShopScene extends Phaser.Scene {
     this.furnaceBusy = false;
     this.furnaceUsed = false;
     this.activeFurnaceJob = null;
+    this.talismanJobs = [];
     this.activeManufacturingJob = null;
     this.workshopMode = 'dismantle';
     this.selectedSmeltingRecipeId = SMELTING_RECIPES[0].id;
-    this.pendingOutputs = [];
     this.nightChoice = null;
     this.selectedNightActions = [];
     this.nightMenuControls = [];
     this.nightFocusIndex = 0;
+    this.nightPage = 0;
     this.gardenPlotOpen = [true, false, false, false];
+    this.plotCareDays = Array(GARDEN_PLOT_COUNT).fill(0);
     this.gardenCrops = Array.from({ length: GARDEN_PLOT_COUNT }, () => null);
     this.repairCommission = null;
     this.repairJobs = [];
     this.selectedRepairItemId = null;
+    this.story = { seedGift: false, garlic: 0, furnace: 'none', ending: null, endless: false };
+    this.endingLayer = null;
     this.talismanDelivered = false;
     this.inkSeedObtained = false;
     this.youkiUmbrellaPurchased = false;
@@ -355,8 +360,9 @@ export class ShopScene extends Phaser.Scene {
       this.tradeService = new TradeService(store,
         Number.isSafeInteger(saved.balance) ? saved.balance : ECONOMY.startingBalance);
       this.tradeService.saleQuotes = new Map();
+      this.story = { ...this.story, ...saved.story };
       this.day = Number.isSafeInteger(saved.day) ? saved.day : ECONOMY.startingDay;
-      this.redMistStarted = getCampaignState(this.day).redMistStarted;
+      this.redMistStarted = getCampaignState(this.day, this.story?.endless).redMistStarted;
       this.repairCommission = saved.repairCommission || null;
       this.repairJobs = Array.isArray(saved.repairJobs)
         ? saved.repairJobs.filter((job) => REPAIR_RECIPES.some((recipe) => recipe.id === job.recipeId)
@@ -383,6 +389,13 @@ export class ShopScene extends Phaser.Scene {
       if (Number.isSafeInteger(saved.weatherSeed)) this.weatherSeed = saved.weatherSeed >>> 0;
       this.popularity = Number.isSafeInteger(saved.popularity) ? saved.popularity : 0;
       this.currentGuest = saved.currentGuest || null;
+      for (const guest of [this.currentGuest, ...(Array.isArray(saved.visitorQueue) ? saved.visitorQueue : [])]) {
+        if (guest?.eventType === 'reimu-talisman-request' && guest.budget === 0) {
+          // Restore the old fixed quote once for visits saved before normal wallets.
+          Object.assign(guest, {budget:468, remainingBudget:468, preferredPurchaseItemId:'talisman',
+            preferredPurchaseBonusRate:0.3, line:'解决红雾要用三张灵札，麻烦你一起卖给我吧。'});
+        }
+      }
       this.visitorQueue = Array.isArray(saved.visitorQueue) ? saved.visitorQueue : [];
       this.visitorsServed = Number.isSafeInteger(saved.visitorsServed) ? saved.visitorsServed : 0;
       this.visitorsToday = Number.isSafeInteger(saved.visitorsToday) ? saved.visitorsToday : this.visitorQueue.length + (this.currentGuest ? 1 : 0);
@@ -446,6 +459,7 @@ export class ShopScene extends Phaser.Scene {
       this.activeFurnaceJob = saved.activeFurnaceJob && saved.activeFurnaceJob.type === 'smelt'
         ? { ...saved.activeFurnaceJob, inputIds: [...(saved.activeFurnaceJob.inputIds || [])] }
         : null;
+      this.talismanJobs = restoreTalismanJobs(saved);
       const savedManufacturingJob = saved.activeManufacturingJob;
       const restoredManufacturingRecipe = MANUFACTURING_RECIPES.find((recipe) => recipe.id === savedManufacturingJob?.recipeId);
       this.activeManufacturingJob = restoredManufacturingRecipe ? {
@@ -479,6 +493,8 @@ export class ShopScene extends Phaser.Scene {
         ? saved.gardenCrops
         : [saved.gardenCrop || null];
       this.gardenCrops = Array.from({ length: GARDEN_PLOT_COUNT }, (_, index) => restoredCrops[index] || null);
+      this.plotCareDays = this.gardenCrops.map((crop,i) => saved.plotCareDays?.[i] ??
+        (crop && this.lastRainwateredDay === this.day ? this.day : 0));
       this.gardenCrops.forEach((crop, index) => {
         if (crop) this.gardenPlotOpen[index] = true;
       });
@@ -504,6 +520,7 @@ export class ShopScene extends Phaser.Scene {
           repairCommission: this.repairCommission,
           inkSeedObtained: this.inkSeedObtained,
           youkiUmbrellaPurchased: this.youkiUmbrellaPurchased,
+          story: this.story,
           talismanDelivered: this.talismanDelivered,
         });
         const updatedMarisa = updatedSchedule[0];
@@ -532,9 +549,8 @@ export class ShopScene extends Phaser.Scene {
         this.appraiseOffer(this.customerWatchItem);
         this.currentTradePrice = this.getSellerAskPrice(this.customerWatchItem);
       } else if (this.phase === 'sellPrepared' && this.activeSaleItem && this.currentGuest?.role === 'buyer') {
-        const budget = this.currentGuest.remainingBudget ?? this.currentGuest.budget;
-        const price = this.getVisitorSalePrice(this.activeSaleItem);
-        const quote = price <= budget && accepts(this.currentGuest,this.activeSaleItem) ? this.tradeService.quoteSale(this.activeSaleItem, price) : {ok:false};
+        const {price} = this.getSaleTerms(this.activeSaleItem);
+        const quote = accepts(this.currentGuest,this.activeSaleItem) ? this.tradeService.quoteSale(this.activeSaleItem, price) : {ok:false};
         if (quote.ok) {
           this.currentTradePrice = price;
           this.activeSaleOrigin = {
@@ -587,6 +603,7 @@ export class ShopScene extends Phaser.Scene {
       furnaceUsed: this.furnaceUsed,
       activeDismantlingItemId: this.activeDismantlingItemId,
       activeFurnaceJob: this.activeFurnaceJob ? { ...this.activeFurnaceJob, inputIds: [...this.activeFurnaceJob.inputIds] } : null,
+      talismanJobs: this.talismanJobs,
       activeManufacturingJob: this.activeManufacturingJob ? { ...this.activeManufacturingJob } : null,
       workshopMode: this.workshopMode,
       selectedSmeltingRecipeId: this.selectedSmeltingRecipeId,
@@ -596,10 +613,12 @@ export class ShopScene extends Phaser.Scene {
       nightChoice: this.nightChoice,
       selectedNightActions: [...this.selectedNightActions],
       gardenPlotOpen: [...this.gardenPlotOpen],
+      plotCareDays: [...this.plotCareDays],
       gardenCrops: this.gardenCrops.map((crop) => (crop ? { ...crop } : null)),
       repairCommission: this.repairCommission ? { ...this.repairCommission } : null,
       repairJobs: this.repairJobs.map((job) => ({ ...job })),
       selectedRepairItemId: this.selectedRepairItemId,
+      story: this.story,
       talismanDelivered: this.talismanDelivered,
       inkSeedObtained: this.inkSeedObtained,
       youkiUmbrellaPurchased: this.youkiUmbrellaPurchased,
@@ -665,6 +684,8 @@ export class ShopScene extends Phaser.Scene {
         if (this.phase === 'prepared' && this.customerWatchItem) {
           this.refreshTradeQuoteDisplay(this.customerWatchItem);
         }
+      } else if (this.phase === 'presented' && this.currentGuest.role === 'story') {
+        this.counterPrompt.setText(this.currentGuest.interests[0] + ' · 专属委托').setVisible(true);
       } else if (this.phase === 'presented') {
         this.counterPrompt.setText(`来客想买：${this.currentGuest.interests.join('、')}`).setVisible(true);
       } else if (this.phase === 'sellPrepared' && this.activeSaleItem) {
@@ -702,6 +723,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   openNightActions() {
+    if (this.story.ending && !this.story.endless) return;
     if (this.phase !== 'closed') {
       this.showToast('先接待完今日来客，再选择夜间行动', 1700);
       return;
@@ -724,7 +746,23 @@ export class ShopScene extends Phaser.Scene {
     });
     this.nightLayer.add(subtitle);
 
-    choices.forEach((choice, index) => {
+    const pageCount = Math.max(1, Math.ceil(choices.length / 9));
+    this.nightPage = Math.min(this.nightPage, pageCount-1);
+    if (pageCount > 1) {
+      for (const step of [-1,1]) {
+        const label = step < 0 ? '‹ 上一页' : '下一页 ›';
+        const button = this.add.text(step < 0 ? 764 : 918, 468, label, {
+          fontFamily:FONT, fontSize:'14px', color:'#e2b86f',
+        }).setInteractive({useHandCursor:true});
+        button.on('pointerdown',()=>{
+          this.nightPage = (this.nightPage + step + pageCount) % pageCount;
+          this.openNightActions();
+        });
+        this.nightLayer.add(button);
+      }
+      this.nightLayer.add(this.add.text(842,468,`${this.nightPage+1}/${pageCount}`,{fontSize:'14px'}));
+    }
+    choices.slice(this.nightPage*9, this.nightPage*9+9).forEach((choice, index) => {
       const x = 292 + (index % 3) * 228;
       const y = 207 + Math.floor(index / 3) * 82;
       const width = 216;
@@ -820,7 +858,7 @@ export class ShopScene extends Phaser.Scene {
   }
 
   getNightActionChoices() {
-    const todayRain = getWeatherForDay(this.day, getCampaignState(this.day).redMistStarted, this.weatherSeed).id === 'rainy';
+    const todayRain = getWeatherForDay(this.day, getCampaignState(this.day, this.story?.endless).redMistStarted, this.weatherSeed).id === 'rainy';
     const choices = [];
     const activeCrops = this.gardenCrops
       .map((crop, plotIndex) => ({ crop, plotIndex }))
@@ -871,6 +909,18 @@ export class ShopScene extends Phaser.Scene {
         });
       }
     }
+    if (['accepted', 'working'].includes(this.story.furnace)) {
+      const first = this.story.furnace === 'accepted';
+      const missing = this.furnaceParts().filter(p => !p.item).map(p => ITEM_DEFINITIONS[p.id].name);
+      choices.unshift({id: 'furnace', kind: 'furnace', actionPoints: 2, color: C.amber,
+        title: first ? '八卦炉 · 拆修' : '八卦炉 · 组装',
+        detail: !first ? '完工后交还魔理沙' : missing.length ? '缺 ' + missing.join('、') : '消耗齿轮、发条、铁锭、铜锭各一'});
+    }
+    this.talismanJobs.forEach((job,index)=>{
+      choices.push({id:'talisman-'+index, kind:'talisman', job, actionPoints:1, color:C.mint,
+        title:`制符 · 第 ${index+1} 份`,
+        detail:`${job.metrics.grade || '普通'} · ${job.quantity} 张`});
+    });
     return { choices, todayRain };
   }
 
@@ -905,9 +955,32 @@ export class ShopScene extends Phaser.Scene {
     this.openNightActions();
   }
 
+  advanceTalisman(job) {
+    const index = this.talismanJobs.indexOf(job);
+    if (index < 0) return '';
+    this.talismanJobs.splice(index,1);
+    for (let i=0; i<job.quantity; i++) {
+      this.itemStore.create('talisman', {
+        state:ITEM_STATE.WORKSHOP_OUTPUT, owner:ITEM_OWNER.PLAYER,
+        quality:job.metrics.grade, qualityMetrics:job.metrics,
+        acquiredAt:{day:this.day+1,source:'talisman_crafting'},
+      });
+    }
+    this.tryStorePendingOutputs();
+    this.renderStock();
+    return `制成灵札 ×${job.quantity} · ${job.metrics.grade}`;
+  }
+
   confirmNightActions() {
+    if (this.story.ending && !this.story.endless) return;
+    if (this.phase !== 'closed') return;
     const choices = this.getNightActionChoices().choices;
     const selected = choices.filter((choice) => this.selectedNightActions.includes(choice.id));
+    if (selected.some(c => c.kind === 'furnace') && this.story.furnace === 'accepted'
+      && this.furnaceParts().some(p => !p.item)) {
+      this.showToast('八卦炉材料不足，请取消该项或备齐材料', 2000);
+      return;
+    }
     const spentPoints = selected.reduce((sum, choice) => sum + choice.actionPoints, 0);
     if (spentPoints > NIGHT_ACTION_POINT_BUDGET) {
       this.showToast('行动点安排超出上限 · 请重新选择', 1700);
@@ -920,7 +993,19 @@ export class ShopScene extends Phaser.Scene {
     this.nightMenuControls = [];
     const outcomes = [];
     for (const choice of selected) {
+      if (choice.kind === 'furnace') {
+        if (this.story.furnace === 'accepted') {
+          for (const {item} of this.furnaceParts()) this.itemStore.transition(item, ITEM_STATE.DISASSEMBLED,
+            {expectedState: ITEM_STATE.PLAYER_INVENTORY, owner: null});
+          this.story.furnace = 'working';
+          outcomes.push('八卦炉已拆修 · 还需一晚');
+        } else {
+          this.story.furnace = 'ready';
+          outcomes.push('八卦炉修复完成 · 等待交还');
+        }
+      }
       if (choice.kind === 'water-plot') outcomes.push(this.waterGarden({ plotIndices: [choice.plotIndex] }));
+      if (choice.kind === 'talisman') outcomes.push(this.advanceTalisman(choice.job));
       if (choice.kind === 'repair') outcomes.push(this.performNightRepair(choice.id));
       if (choice.kind === 'kogasa-care') outcomes.push(this.performKogasaGardenCare());
       if (choice.kind === 'manufacture') {
@@ -939,7 +1024,7 @@ export class ShopScene extends Phaser.Scene {
     const manufacturingOutcome = this.completeOvernightManufacturing();
     this.beginBusinessDay();
     this.saveGameState();
-    const campaign = getCampaignState(this.day);
+    const campaign = getCampaignState(this.day, this.story?.endless);
     const weatherOutcome = this.dailyWeatherOutcome ? ` · ${this.dailyWeatherOutcome}` : '';
     const productionOutcomes = [smeltingOutcome, manufacturingOutcome].filter(Boolean);
     const productionMessage = productionOutcomes.length ? ` · ${productionOutcomes.join(' · ')}` : '';
@@ -1039,18 +1124,24 @@ export class ShopScene extends Phaser.Scene {
 
     const harvested = [];
     for (const { crop, index } of activeCrops) {
+      if (this.plotCareDays[index] === this.day) continue;
+      this.plotCareDays[index] = this.day;
       crop.daysGrown += 1;
       if (crop.daysGrown < crop.growthDays) continue;
 
       const seed = this.itemStore.find(crop.seedInstanceId);
-      if (seed?.state === ITEM_STATE.PLANTED) {
-        this.itemStore.transition(seed, ITEM_STATE.DISASSEMBLED, { expectedState: ITEM_STATE.PLANTED, owner: null });
+      if (seed?.state !== ITEM_STATE.PLANTED) {
+        this.gardenCrops[index] = null;
+        continue;
       }
-      harvested.push(this.itemStore.create(crop.harvestItemId, {
-        state: ITEM_STATE.WORKSHOP_OUTPUT,
-        owner: ITEM_OWNER.PLAYER,
-        acquiredAt: { day: this.day, source: 'garden' },
-      }));
+      this.itemStore.transition(seed, ITEM_STATE.DISASSEMBLED, { expectedState: ITEM_STATE.PLANTED, owner: null });
+      for (const id of harvest(seed.definitionId)) {
+        harvested.push(this.itemStore.create(id, {
+          state: ITEM_STATE.WORKSHOP_OUTPUT,
+          owner: ITEM_OWNER.PLAYER,
+          acquiredAt: { day: this.day, source: id === seed.definitionId ? 'seed_return' : 'garden' },
+        }));
+      }
       this.gardenCrops[index] = null;
     }
     this.tryStorePendingOutputs();
@@ -1095,12 +1186,17 @@ export class ShopScene extends Phaser.Scene {
   }
 
   getRetailPrice(item) {
-    return Math.max(1, Math.round((item.repairSeverity ? this.getDamagedValue(item) : this.itemDefinition(item).baseValue)
+    return Math.max(1, Math.round((appraisal(item))
       * ECONOMY.retailRate));
   }
 
   getVisitorSalePrice(item, guest = this.currentGuest) {
-    return salePrice(item, guest);
+    return this.getSaleTerms(item, guest).price;
+  }
+
+  getSaleTerms(item, guest = this.currentGuest) {
+    const companions = guest.eventType === 'reimu-talisman-request' ? this.batchCompanions(item) : [];
+    return saleTerms(item, guest, companions);
   }
 
   getDismantleOutputDefinition(item) {
@@ -1119,7 +1215,7 @@ export class ShopScene extends Phaser.Scene {
 
   getRepairPlan(item) {
     const recipe = this.getRepairRecipe(item);
-    if (!recipe || !item || item.state !== ITEM_STATE.PLAYER_INVENTORY) return { ok: false, recipe, inputs: [] };
+    if (!recipe || !item || this.isSaleQuoted(item) || item.state !== ITEM_STATE.PLAYER_INVENTORY) return { ok: false, recipe, inputs: [] };
     const inputs = [];
     const reservedIds = new Set([item.instanceId]);
     for (const requirement of recipe.inputs) {
@@ -1226,7 +1322,8 @@ export class ShopScene extends Phaser.Scene {
   }
 
   itemName(item) {
-    return this.itemDefinition(item).name;
+    const name = this.itemDefinition(item).name;
+    return item?.definitionId==='inkIngot' ? `${name} ${item.inkUses}/3` : name;
   }
 
   isSaleQuoted(item) {
@@ -1236,7 +1333,7 @@ export class ShopScene extends Phaser.Scene {
   hasBuyerStockInterest() {
     if (!this.currentGuest?.interests?.length) return false;
     return this.stock.some((item) => !this.isSaleQuoted(item)
-      && accepts(this.currentGuest,item) && this.getVisitorSalePrice(item) <= this.currentGuest.remainingBudget);
+      && accepts(this.currentGuest,item));
   }
 
   getBulkPurchasePlan() {
@@ -1309,7 +1406,7 @@ export class ShopScene extends Phaser.Scene {
     g.lineStyle(1, 0x3c2921, 1).lineBetween(0, 63, W, 63);
 
     this.text(55, 15, '香霖堂', 23, C.paper, { fontStyle: 'bold' });
-    const campaign = getCampaignState(this.day);
+    const campaign = getCampaignState(this.day, this.story?.endless);
     this.dayText = this.text(160, 19, `第${campaign.week}周 第${campaign.dayOfWeek}天`, 16, C.text);
     this.popularityText = this.text(292, 21, `人气 ${this.popularity}`, 12, C.muted);
     this.visitorText = this.text(366, 21, `来客 ${this.visitorsServed} / ${this.visitorsToday}`, 12, C.muted);
@@ -1415,6 +1512,7 @@ export class ShopScene extends Phaser.Scene {
         texture,
       ).setDisplaySize(W, H);
       if (this.itemStore.find(crop.seedInstanceId)?.definitionId === 'inkGrassSeed') cropSprite.setTint(0xb590d2);
+      if (crop.harvestItemId === 'onion') cropSprite.setTint(0xd3e88f);
       this.roomLayer.add(cropSprite);
     });
     this.roomLayer.add(this.add.image(W / 2, H / 2, 'garden-foreground').setDisplaySize(W, H));
@@ -1443,7 +1541,11 @@ export class ShopScene extends Phaser.Scene {
       `${this.selectedGardenSeedType === 'flowerSeed' ? '选中 · ' : ''}花种 ×${seedsById.flowerSeed.length}`,
       seedsById.flowerSeed.length > 0,
       () => { this.selectedGardenSeedType = 'flowerSeed'; this.renderGardenRoom(); }, C.mint);
-    this.roomButton(52, 309, 342, 32,
+    this.roomButton(228, 309, 166, 32,
+      `${this.selectedGardenSeedType === 'onionSeed' ? '选中 · ' : ''}蒜种 ×${seedsById.onionSeed.length}`,
+      seedsById.onionSeed.length > 0,
+      () => { this.selectedGardenSeedType = 'onionSeed'; this.renderGardenRoom(); }, C.mint);
+    this.roomButton(52, 309, 166, 32,
       `${this.selectedGardenSeedType === 'inkGrassSeed' ? '选中 · ' : ''}墨染草种子 ×${seedsById.inkGrassSeed.length}`,
       seedsById.inkGrassSeed.length > 0,
       () => { this.selectedGardenSeedType = 'inkGrassSeed'; this.renderGardenRoom(); }, 0xb879d8);
@@ -1503,7 +1605,7 @@ export class ShopScene extends Phaser.Scene {
   plantSeed(seed, plotIndex) {
     const definition = ITEM_DEFINITIONS[seed.definitionId];
     if (!definition?.harvestItemId || !this.gardenPlotOpen[plotIndex] || this.gardenCrops[plotIndex]
-      || seed.state !== ITEM_STATE.PLAYER_INVENTORY) return;
+      || seed.state !== ITEM_STATE.PLAYER_INVENTORY || this.isSaleQuoted(seed)) return;
     try {
       this.itemStore.transition(seed, ITEM_STATE.PLANTED, { expectedState: ITEM_STATE.PLAYER_INVENTORY });
     } catch {
@@ -1516,9 +1618,11 @@ export class ShopScene extends Phaser.Scene {
       growthDays: definition.growthDays,
       daysGrown: 0,
     };
+    const wet = this.lastRainwateredDay === this.day && this.plotCareDays[plotIndex] !== this.day;
+    const message = wet ? this.waterGarden({automatic:true,plotIndices:[plotIndex]}) : '夜间浇水可推进生长';
     this.renderStock();
     this.renderGardenRoom();
-    this.showToast(`已播种${definition.name} · 夜间浇水可推进生长`, 1900);
+    this.showToast(`已播种${definition.name} · ${message}`, 1900);
     this.saveGameState();
     this.updateState();
   }
@@ -1844,45 +1948,42 @@ export class ShopScene extends Phaser.Scene {
   }
 
   getTalismanCraftPlan() {
-    const inputs = [];
-    for (const requirement of TALISMAN_RECIPE.inputs) {
-      const available = this.stock.filter((item) => item.definitionId === requirement.definitionId
-        && item.state === ITEM_STATE.PLAYER_INVENTORY && !this.isSaleQuoted(item));
-      if (available.length < requirement.quantity) return { ok: false, inputs: [], missing: requirement.definitionId };
-      inputs.push(...available.slice(0, requirement.quantity));
-    }
-    return { ok: true, inputs };
+    if (this.day < TALISMAN_RECIPE.unlockDay) return {ok:false, reason:'第14日解锁制符'};
+    return planBatch(TALISMAN_RECIPE,this.stock,item =>
+      item.state === ITEM_STATE.PLAYER_INVENTORY && !this.isSaleQuoted(item));
   }
 
   renderTalismanRoom() {
     this.beginRoomFrame('制符台', '把旧书拆出的符纸、墨染草产出的墨染锭与妖力结晶合在一起，制成灵札。');
     this.roomPanel(74, 176, 1132, 464, 0x151c22, 0.98);
-    this.roomText(108, 204, '试制配方', 13, C.amber, { fontStyle: 'bold' });
+    this.roomText(108, 204, '单张制符', 13, C.amber, { fontStyle: 'bold' });
     this.roomText(108, 235, `${ITEM_DEFINITIONS[TALISMAN_RECIPE.outputId].name} × 1`, 25, C.paper, { fontStyle: 'bold' });
     this.roomText(108, 281, TALISMAN_RECIPE.inputs.map((input) =>
+      input.definitionId==='inkIngot' ? '墨染锭 × 1/3' :
       `${ITEM_DEFINITIONS[input.definitionId].name} × ${input.quantity}`).join('　+　'), 16, C.text);
 
     const plan = this.getTalismanCraftPlan();
     this.roomText(108, 338, '投入材料', 12, C.muted);
     TALISMAN_RECIPE.inputs.forEach((input, index) => {
-      const available = this.stock.filter((item) => item.definitionId === input.definitionId
-        && item.state === ITEM_STATE.PLAYER_INVENTORY && !this.isSaleQuoted(item)).length;
-      const enough = available >= input.quantity;
+      const items = this.stock.filter(item => item.definitionId === input.definitionId
+        && item.state === ITEM_STATE.PLAYER_INVENTORY && !this.isSaleQuoted(item));
+      const enough = items.length >= input.quantity;
       const y = 370 + index * 42;
       this.roomText(108, y, ITEM_DEFINITIONS[input.definitionId].name, 15, C.text);
-      this.roomText(382, y, `库存 ${available} / 需要 ${input.quantity}`,
+      const detail = input.definitionId === 'inkIngot' && enough
+        ? `当前 ${Math.min(...items.map(i=>i.inkUses))}/3 锭 · 共可画 ${items.reduce((sum,i)=>sum+i.inkUses,0)} 张`
+        : `库存 ${items.length} / 需要 ${input.quantity}`;
+      this.roomText(382, y, detail,
         14, enough ? C.mint : C.red);
     });
     const divider = this.add.graphics();
     divider.lineStyle(1, 0x505b59, 0.8).lineBetween(108, 512, 1170, 512);
     this.roomLayer.add(divider);
-    this.roomText(108, 532, TALISMAN_RECIPE.provisional
-      ? '试制阶段：材料数量与物品估值待标定。当前制成品先保持“未评定”品质。'
-      : '配方已确认。', 13, C.amber, { wordWrap: { width: 720 } });
-    this.roomText(108, 566, '画符后会记录轨迹贴合、笔画完成、顺序与连贯性；品质门槛待标定。', 13, C.muted);
+    this.roomText(108, 532, `每张消耗 1 点夜间行动 · 待制 ${this.talismanJobs.length} 份 · 每晚最多完成两份`, 13, C.amber);
+    this.roomText(108, 566, '贴合、完成、笔顺和连贯性决定单张品质。所有品质均可交付。', 13, C.muted);
     this.roomButton(844, 500, 320, 38, '试玩画符小游戏', true,
       () => this.startTalismanDemo(), C.amber);
-    this.roomButton(844, 546, 320, 62, plan.ok ? '开始画符 · 制作灵札' : '材料不足 · 暂不能制作',
+    this.roomButton(844, 546, 320, 62, plan.ok ? '开始画符 · 一张' : plan.reason || '材料不足 · 暂不能制作',
       plan.ok, () => this.craftTalisman(), C.mint);
     this.roomText(108, 606, `待领取工坊产物：${this.pendingOutputs.length} 件 · 储物柜占用 ${this.countCells(this.stock)} / ${STOCK_GRID.columns * STOCK_GRID.rows} 格`,
       12, C.muted);
@@ -1897,6 +1998,7 @@ export class ShopScene extends Phaser.Scene {
 
   craftTalisman() {
     const plan = this.getTalismanCraftPlan();
+    if (plan.reason) { this.showToast(plan.reason,1500); return false; }
     if (!plan.ok) {
       this.showToast(`缺少${ITEM_DEFINITIONS[plan.missing]?.name || '制作材料'}`, 1500);
       this.renderTalismanRoom();
@@ -1921,31 +2023,33 @@ export class ShopScene extends Phaser.Scene {
 
   completeTalismanCraft(metrics) {
     const plan = this.getTalismanCraftPlan();
+    if (plan.reason) { this.showToast(plan.reason,1500); return false; }
     if (!plan.ok) {
       this.renderTalismanRoom();
       this.showToast(`材料发生变化 · 缺少${ITEM_DEFINITIONS[plan.missing]?.name || '制作材料'}，未消耗物品`, 1900);
       this.updateState();
       return false;
     }
+    const ink = plan.inputs.find(i=>i.definitionId==='inkIngot');
     for (const input of plan.inputs) {
+      if (input === ink && ink.inkUses > 1) continue;
       this.itemStore.transition(input, ITEM_STATE.DISASSEMBLED, {
-        expectedState: ITEM_STATE.PLAYER_INVENTORY,
-        owner: null,
+        expectedState: ITEM_STATE.PLAYER_INVENTORY, owner:null,
       });
     }
-    const output = this.itemStore.create(TALISMAN_RECIPE.outputId, {
-      state: ITEM_STATE.WORKSHOP_OUTPUT,
-      owner: ITEM_OWNER.PLAYER,
-      acquiredAt: { day: this.day, source: 'talisman_crafting' },
-    });
-    output.qualityMetrics = { ...metrics };
-    this.tryStorePendingOutputs();
+    if (ink.inkUses > 1) {
+      ink.inkUses--;
+      // Split the open ingot from full ones, using the cell freed by the crystal.
+      if (!this.canPlaceItem(this.stock,ink,ink.column,ink.row,STOCK_GRID,ink)) {
+        const placement = this.findFreePlacement(this.stock.filter(i=>i!==ink),ink,STOCK_GRID);
+        Object.assign(ink,placement);
+      }
+    }
+    this.talismanJobs.push({quantity:1,metrics:{...metrics}});
     this.renderStock();
-    this.setAppraisalItem(output);
     this.renderTalismanRoom();
-    this.showToast(this.pendingOutputs.includes(output)
-      ? '灵札制成 · 储物柜无空位，成品暂存工坊'
-      : '灵札制成 · 轨迹指标已记录，品质门槛待标定', 2200);
+    this.showToast('灵札已开工 · 夜间投入 1 点行动', 2200);
+    this.saveGameState();
     this.updateState();
     return true;
   }
@@ -2314,7 +2418,7 @@ export class ShopScene extends Phaser.Scene {
         ? `${definition.category} · 完整估值 ${definition.baseValue} 文`
         : definition.pricePending
         ? `${definition.category} · 估值待标定（原型价 ${definition.baseValue} 文）`
-        : `${definition.category} · 估值 ${definition.baseValue} 文`,
+        : `${definition.category} · 估值 ${appraisal(item)} 文`,
       definition.description,
     ];
     if (item.owner === ITEM_OWNER.CUSTOMER && this.currentGuest?.role === 'seller') {
@@ -2324,7 +2428,7 @@ export class ShopScene extends Phaser.Scene {
         : this.getSellerAskPrice(item);
       lines.push(`本店收购价：${selectedQuote} 文/件`);
     } else if (item.owner === ITEM_OWNER.PLAYER && this.isSaleQuoted(item)) {
-      lines.push(`当前售价：${this.currentTradePrice ?? 0} 文/件`);
+      lines.push(`本次实收：${this.currentTradePrice ?? 0} 文`);
     }
     if (item.repairSeverity) {
       lines.push(`破损程度：${REPAIR_SEVERITY_LABELS[item.repairSeverity] || '未知'}`);
@@ -2335,14 +2439,14 @@ export class ShopScene extends Phaser.Scene {
       const metrics = item.qualityMetrics;
       lines.push(`画符记录：贴合 ${metrics.traceAdherence}% · 完成 ${metrics.strokeCompletion}%`);
       lines.push(`顺序 ${metrics.strokeOrder}% · 连贯 ${metrics.continuity}%${metrics.templateProvisional ? ' · 临时符样' : ''}`);
-      lines.push('品质：未评定（品质门槛待标定）');
+      lines.push(`品质：${metrics.grade || '未评定'} · ${metrics.score ?? '—'} 分`);
     }
     if (item.appraisal?.status === 'appraised') {
       const notes = item.appraisal.notes?.length ? ` · ${item.appraisal.notes.join(' · ')}` : '';
       lines.push(`鉴定：${item.appraisal.authenticity === 'authentic' ? '真品' : '已鉴定'}${notes}`);
     }
     Object.assign(this.hoverDetail, { type: 'item', item, source, pointer, pinned });
-    this.hoverDetail.title.setText(definition.name);
+    this.hoverDetail.title.setText(this.itemName(item));
     this.hoverDetail.body.setText(lines.join('\n'));
     this.hoverDetail.container.setVisible(true);
     this.positionHoverDetail(pointer);
@@ -2351,9 +2455,11 @@ export class ShopScene extends Phaser.Scene {
   showGuestHoverDetail(pointer, source, pinned = false) {
     const guest = this.currentGuest;
     if (!guest || !this.hoverDetail) return;
-    const role = guest.role === 'seller' ? '出售物品' : guest.role === 'repair' ? '修理委托' : '购买商品';
+    const role = guest.role === 'story' ? '专属委托' : guest.role === 'seller' ? '出售物品' : guest.role === 'repair' ? '修理委托' : '购买商品';
     const lines = [`${guest.special ? '特别来访' : guest.species} · ${role}`];
-    if (guest.role === 'repair') {
+    if (guest.role === 'story') {
+      lines.push(guest.line);
+    } else if (guest.role === 'repair') {
       const repairItem = this.itemStore.find(guest.repairItemId || this.repairCommission?.itemInstanceId);
       const repairItemName = repairItem ? this.itemName(repairItem) : guest.repairItemName || '委托物品';
       if (guest.repairStage === 'request') {
@@ -2554,6 +2660,9 @@ export class ShopScene extends Phaser.Scene {
             this.counterPrompt.setText('客人把带来的商品都摆在柜台上 · 可逐件收购或整批收购').setVisible(true);
             this.actionHint.setText('单件按基准价值收购，整批收购享受折扣。');
           }
+        } else if (this.currentGuest.role === 'story') {
+          this.counterPrompt.setText(this.currentGuest.interests[0] + ' · 专属委托').setVisible(true);
+          this.actionHint.setText(this.currentGuest.eventType === 'garlic-gift' ? '免费领取蒜种 ×2' : this.story.endless ? '交还后按当日预算结算' : '两晚各2行动点 · 最迟第23日交还');
         } else if (this.currentGuest.role === 'repair') {
           const repairItem = this.itemStore.find(this.currentGuest.repairItemId
             || this.repairCommission?.itemInstanceId);
@@ -2566,7 +2675,7 @@ export class ShopScene extends Phaser.Scene {
           } else if (this.currentGuest.repairStage === 'return') {
             this.hideSellerOfferCards();
             this.counterPrompt.setText(`${repairItemName}已修好 · ${this.currentGuest.name}来取回`).setVisible(true);
-            this.actionHint.setText(`确认交还${repairItemName}，完成修理委托。`);
+            this.actionHint.setText(`交还${repairItemName}后收取 ${repairPayment(this.repairCommission)} 文。`);
           } else {
             this.hideSellerOfferCards();
             this.counterPrompt.setText(`${this.currentGuest.name}的${repairItemName}仍待修理`).setVisible(true);
@@ -2579,7 +2688,7 @@ export class ShopScene extends Phaser.Scene {
         } else if (this.currentGuest.eventType === 'reimu-talisman-request') {
           this.hideSellerOfferCards();
           this.counterPrompt.setText('博丽灵梦来收购灵札').setVisible(true);
-          this.actionHint.setText('从储物柜中将灵札放上柜台完成交付 · 指定商品售价提高 30%。');
+          this.actionHint.setText('拖入一张灵札，另两张优先选低价品，三张一起报价。');
         } else if (this.currentGuest.preferredPurchaseItemId) {
           this.hideSellerOfferCards();
           const preferredName = this.itemName(this.currentGuest.preferredPurchaseItemId);
@@ -2618,7 +2727,7 @@ export class ShopScene extends Phaser.Scene {
     if (this.currentGuest.npcId==='N026' && this.currentGuest.role==='buyer') {
       const guest = this.currentGuest;
       const priority = ['alarmClock','camera'].find(id=>this.stock.some(item=>
-        item.definitionId===id && !item.repairSeverity && salePrice(item,guest)<=guest.remainingBudget));
+        item.definitionId===id && !item.repairSeverity));
       if (priority) guest.demand = {[priority]:1};
       else { delete guest.demand.alarmClock; delete guest.demand.camera; }
       guest.interests = Object.keys(guest.demand).map(id=>ITEM_DEFINITIONS[id].name);
@@ -2704,7 +2813,7 @@ export class ShopScene extends Phaser.Scene {
 
   applyDailyWeatherEffects() {
     this.dailyWeatherOutcome = null;
-    const weather = getWeatherForDay(this.day, getCampaignState(this.day).redMistStarted, this.weatherSeed);
+    const weather = getWeatherForDay(this.day, getCampaignState(this.day, this.story?.endless).redMistStarted, this.weatherSeed);
     if (weather.id !== 'rainy' || this.lastRainwateredDay === this.day) return;
     this.lastRainwateredDay = this.day;
     this.dailyWeatherOutcome = this.waterGarden({ automatic: true });
@@ -2719,6 +2828,7 @@ export class ShopScene extends Phaser.Scene {
       repairCommission: this.repairCommission,
       inkSeedObtained: this.inkSeedObtained,
       youkiUmbrellaPurchased: this.youkiUmbrellaPurchased,
+      story: this.story,
       talismanDelivered: this.talismanDelivered,
     });
     this.visitorsToday = this.visitorQueue.length;
@@ -2734,7 +2844,10 @@ export class ShopScene extends Phaser.Scene {
     this.hideSellerOfferCards();
     this.counterPrompt.setText('开门后，来客将依次到店').setVisible(true);
     this.dialogueNameText.setText('开门准备');
-    this.dialogueText.setAlpha(1).setText('先整理储物柜。开门后，来客会按今日客流队列进店交易。');
+    const furnace = {none: '未接', accepted: '待拆修', working: '待组装', ready: '待交还', delivered: '已交还'};
+    this.dialogueText.setAlpha(1).setText(this.story.endless ? '红雾散去，香霖堂照常营业。' :
+      this.day < 8 ? '先整理储物柜。开门后，来客会按今日客流队列进店交易。' :
+      `第${this.day}日 · 第24日打烊结算  灵札${this.talismanDelivered ? '已交付' : '未交付'} · 八卦炉${furnace[this.story.furnace]} · 大蒜 ${this.story.garlic}/5`);
     this.actionHint.setText('整理库存后按顶部“开门营业”，接待来客并完成收购与零售。');
     this.estimateText?.setText('——').setColor('#e8e0cd');
     this.offerText?.setText('——').setColor('#e8e0cd');
@@ -2772,11 +2885,46 @@ export class ShopScene extends Phaser.Scene {
     this.renderVisitorHeader();
     this.updateDayButton();
     this.updateState();
+    if (this.day >= CAMPAIGN_RULES.totalDays && !this.story.endless) this.showStoryEnding();
+  }
+
+  showStoryEnding() {
+    if (this.endingLayer) return;
+    this.story.ending ??= resolveEnding(this.talismanDelivered, this.story.furnace);
+    this.saveGameState();
+    const ending = this.story.ending;
+    const failed = ending === 'failure';
+    const layer = this.endingLayer = this.add.container(0, 0).setDepth(2000);
+    const label = (y, text, size, color) => this.add.text(W / 2, y, text,
+      {fontFamily: FONT, fontSize: size + 'px', color, align: 'center'}).setOrigin(0.5);
+    const titles = {A: '灵札破雾', B: '炉火照夜', C: '巫女与魔法使', failure: '红雾失控'};
+    const lines = {A: '灵梦带着三张灵札飞向红魔馆。天亮时，雾散了。',
+      B: '八卦炉再次亮起。魔理沙划破红雾，带回了晴空。',
+      C: '灵札开路，炉火紧随。两人归来时，店前已洒满晨光。',
+      failure: '灵札与八卦炉都没能及时送出。店外的红雾吞没了道路。'};
+    const button = label(488, failed ? '返回标题' : '继续经营', 23, '#18232a')
+      .setBackgroundColor('#dec89a').setPadding(30, 12).setInteractive({useHandCursor: true});
+    layer.add([this.add.rectangle(W/2, H/2, W, H, 0x090e16, .91).setInteractive(),
+      this.panelSkin(W/2, H/2, 780, 400, 1, 1, true),
+      label(232, '第24日 · ' + (failed ? '未能解决异变' : '结局 ' + ending), 19, '#dfc698'),
+      label(292, titles[ending], 34, '#f4e4bc'), label(362, lines[ending], 20, '#eee5d3'),
+      label(417, `持有 ${this.tradeService.balance} 文   ·   人气 ${this.popularity}   ·   大蒜 ${this.story.garlic}/5`, 18, '#b9daca'), button]);
+    button.once('pointerup', () => failed ? this.scene.start('title') : this.continueEndless());
+  }
+
+  continueEndless() {
+    if (!this.endingLayer || this.story.ending === 'failure' || this.story.endless) return;
+    this.endingLayer.destroy(true);
+    this.endingLayer = null;
+    this.story.endless = true;
+    this.renderVisitorHeader();
+    this.saveGameState();
+    this.openNightActions();
   }
 
   renderVisitorHeader() {
-    const campaign = getCampaignState(this.day);
-    this.dayText?.setText(`第${campaign.week}周 第${campaign.dayOfWeek}天`);
+    const campaign = getCampaignState(this.day, this.story?.endless);
+    this.dayText?.setText(this.story.endless ? `无限 · 第${this.day}日` : `第${campaign.week}周 第${campaign.dayOfWeek}天`);
     this.visitorText?.setText(this.phase === 'prep' ? '准备营业' : `来客 ${Math.min(this.visitorsServed, this.visitorsToday)} / ${this.visitorsToday}`);
     this.popularityText?.setText(`人气 ${this.popularity}`);
     this.redMistStarted = campaign.redMistStarted;
@@ -2786,7 +2934,7 @@ export class ShopScene extends Phaser.Scene {
   updateEnvironment() {
     if (!this.shopBackground || !this.shopDimmer || !this.weatherText || !this.timeOfDayText) return;
 
-    const campaign = getCampaignState(this.day);
+    const campaign = getCampaignState(this.day, this.story?.endless);
     this.redMistStarted = campaign.redMistStarted;
     const weather = getWeatherForDay(this.day, campaign.redMistStarted, this.weatherSeed);
     const timeOfDay = getTimeOfDay({
@@ -2873,9 +3021,10 @@ export class ShopScene extends Phaser.Scene {
     if (!item || !this.currentGuest) return;
     const definition = this.itemDefinition(item);
     const sellingToShop = this.currentGuest.role === 'seller';
-    this.estimateLabel?.setText(sellingToShop ? '参考价值' : '商品价值');
-    this.offerLabel?.setText(sellingToShop ? '收购报价' : '出售价格');
-    this.estimateText?.setText(`${item.repairSeverity ? this.getDamagedValue(item) : definition.baseValue} 文`).setColor('#e2b86f');
+    const terms = sellingToShop ? null : this.getSaleTerms(item);
+    this.estimateLabel?.setText(sellingToShop ? '参考价值' : '原售价');
+    this.offerLabel?.setText(sellingToShop ? '收购报价' : '实收');
+    this.estimateText?.setText(`${terms?.listed ?? this.getDamagedValue(item)} 文`).setColor('#e2b86f');
     this.offerText?.setText(`${(this.currentTradePrice ?? 0).toLocaleString('zh-CN')} 文`).setColor('#e2b86f');
     const bulkPlan = sellingToShop ? this.getBulkPurchasePlan() : null;
     this.bulkQuoteText?.setText(bulkPlan?.ok
@@ -2889,6 +3038,18 @@ export class ShopScene extends Phaser.Scene {
         ? `按${REPAIR_SEVERITY_LABELS[item.repairSeverity]}破损估值收购；整批收购另有优惠。`
         : '单件按基准价值收购；整批收购按总价优惠。');
     } else {
+      if (terms.difference > 0) {
+        this.dialogueText?.setText(terms.price ? `${this.currentGuest.name}：我只剩 ${terms.price} 文了。这个价能卖给我吗？`
+          : `${this.currentGuest.name}：我身上没钱了。你愿意把${definition.name}送给我吗？`);
+        this.offerText?.setColor('#ffac87');
+        this.actionHint?.setText(`${terms.delivery ? [item,...this.batchCompanions(item)].map(i=>i.qualityMetrics?.grade || i.quality).join('、') : terms.label} · 原价 ${terms.listed} 文，实收 ${terms.price} 文，少收 ${terms.difference} 文。可撤回。`);
+        return;
+      }
+      if (terms.delivery) {
+        this.dialogueText?.setText(`博丽灵梦：三张灵札一共 ${terms.price} 文，成交吗？`);
+        this.actionHint?.setText(`确认后一次交付三张，实收 ${terms.price} 文。可撤回。`);
+        return;
+      }
       const preferred = this.currentGuest.preferredPurchaseItemId === item.definitionId;
       this.dialogueText?.setText(preferred
         ? `${this.currentGuest.name}：正是我指定的${definition.name}，这件愿意多付三成，${this.currentTradePrice} 文。`
@@ -3370,6 +3531,11 @@ export class ShopScene extends Phaser.Scene {
       rotation: (item.rotation || 0) * (Math.PI / 2),
       flipX: Boolean(item.flipped),
     }, 15);
+    if (item.definitionId==='inkIngot') {
+      card.add(this.add.text(width-2,height-1,`${item.inkUses}/3`,{
+        fontSize:'12px',color:'#fff2d6',backgroundColor:'#231b32',
+      }).setOrigin(1,1));
+    }
     if (item.youkiLevel > 0) {
       const aura = this.add.graphics();
       for (const [column, row] of footprint.cells) {
@@ -3475,13 +3641,12 @@ export class ShopScene extends Phaser.Scene {
         this.showToast(`${this.currentGuest.name}本次不再需要${definition.name}`, 1800);
         return;
       }
-      const retailPrice = this.getVisitorSalePrice(item);
-      const price = retailPrice;
-      if (price > (this.currentGuest.remainingBudget ?? this.currentGuest.budget)) {
+      if (this.currentGuest.eventType === 'reimu-talisman-request' && this.batchCompanions(item).length !== 2) {
         this.restoreItemToOrigin(data);
-        this.showToast('预算不足，请换一件商品', 1800);
+        this.showToast('灵梦需要一次交齐三张灵札',1800);
         return;
       }
+      const price = this.getVisitorSalePrice(item);
       const reservation = this.tradeService.quoteSale(item, price);
       if (!reservation.ok) {
         this.restoreItemToOrigin(data);
@@ -3664,6 +3829,13 @@ export class ShopScene extends Phaser.Scene {
   drawInventoryIcon(g, type, cx, cy) {
     const ink = 0x29251f;
     switch (type) {
+      case 'garlic':
+        g.fillStyle(0xc5ac86).fillTriangle(cx - 10, cy, cx + 9, cy, cx + 4, cy - 25);
+        for (const x of [-12, 12, 0]) {
+          g.fillStyle(x ? 0xddd0c2 : 0xfff1d9).fillEllipse(cx + x, cy + 6, 20, 32);
+          g.lineStyle(2, 0xa28476).strokeEllipse(cx + x, cy + 6, 20, 32);
+        }
+        break;
       case 'pen':
         g.lineStyle(7, ink, 1).lineBetween(cx - 22, cy + 21, cx + 21, cy - 22);
         g.lineStyle(4, 0xd8c391, 1).lineBetween(cx - 18, cy + 18, cx + 17, cy - 17);
@@ -3928,6 +4100,7 @@ export class ShopScene extends Phaser.Scene {
   createActions() {
     this.input.on('pointerdown', () => this.game.canvas.focus({ preventScroll: true }));
     this.input.keyboard.on('keydown', (event) => {
+    if (this.story.ending && !this.story.endless) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (this.signboardModalLayer) {
@@ -4061,6 +4234,9 @@ export class ShopScene extends Phaser.Scene {
     this.signboardNotices = normalizeSignboardNotices(this.signboardNotices).map((notice) => (
       notice?.action === 'repair-complete' && notice.commissionItemId === commissionItemId ? null : notice
     ));
+    const payment = repairPayment(commission);
+    this.tradeService.balance += payment;
+    this.cashText.setText(this.tradeService.balance.toLocaleString('zh-CN')+' 文');
     this.repairCommission = null;
     this.currentGuest.repairStage = 'followup';
     this.currentGuest.line = `谢谢你修好了${this.itemName(item)}，我这就带回去。`;
@@ -4068,10 +4244,54 @@ export class ShopScene extends Phaser.Scene {
     this.dialogueText.setText(this.currentGuest.line);
     this.actionHint.setText(`${this.itemName(item)}已交还${commission.requester || '委托人'} · 修理委托完成。`);
     this.departCustomer();
-    this.showToast(`${this.itemName(item)}已交还${commission.requester || '委托人'}`, 2000);
+    this.showToast(`${this.itemName(item)}已交还${commission.requester || '委托人'} · 收入 ${payment} 文`, 2000);
+  }
+
+  batchCompanions(item) {
+    return this.stock.filter(i=>i!==item && i.definitionId==='talisman' && i.state===ITEM_STATE.PLAYER_INVENTORY
+      && i.owner===ITEM_OWNER.PLAYER && !this.isSaleQuoted(i))
+      .sort((a,b)=>appraisal(a)-appraisal(b)).slice(0,2);
+  }
+
+  furnaceParts() {
+    return ['salvagedGear', 'precisionSpring', 'ironIngot', 'copperIngot'].map(id => ({
+      id, item: this.stock.find(i => i.definitionId === id && i.state === ITEM_STATE.PLAYER_INVENTORY)
+    }));
+  }
+
+  acceptStoryVisit() {
+    const guest = this.currentGuest;
+    if (guest.eventType === 'garlic-gift' && !this.story.seedGift) {
+      this.story.seedGift = true;
+      for (let i = 0; i < 2; i++) this.itemStore.create('onionSeed', {
+        state: ITEM_STATE.WORKSHOP_OUTPUT, owner: ITEM_OWNER.PLAYER, acquiredAt: {day: this.day, source: '慧音'}
+      });
+      this.tryStorePendingOutputs();
+      this.renderStock();
+      this.showToast('收到蒜种 ×2 · 三日后慧音回访', 2200);
+    } else if (guest.eventType === 'furnace-order' && this.story.furnace === 'none') {
+      const stove = this.itemStore.create('hakkero', {state: ITEM_STATE.CUSTOMER_HELD, owner: ITEM_OWNER.CUSTOMER});
+      this.itemStore.transition(stove, ITEM_STATE.REPAIRING, {expectedState: ITEM_STATE.CUSTOMER_HELD});
+      this.story.stoveId = stove.instanceId;
+      this.story.furnace = 'accepted';
+      this.showToast('已接下八卦炉 · 打烊后选择拆修', 2000);
+    } else if (guest.eventType === 'furnace-order' && this.story.furnace === 'ready') {
+      this.itemStore.transition(this.itemStore.find(this.story.stoveId), ITEM_STATE.RETURNED,
+        {expectedState: ITEM_STATE.REPAIRING, owner: null});
+      const payment = Math.min(900, guest.remainingBudget);
+      guest.remainingBudget -= payment;
+      this.tradeService.balance += payment;
+      this.cashText.setText(this.tradeService.balance.toLocaleString('zh-CN') + ' 文');
+      this.story.furnace = 'delivered';
+      this.showToast('八卦炉已交还 · 收入 ' + payment + ' 文', 2200);
+    } else return;
+    this.phase = 'sold';
+    this.departCustomer();
+    this.updateState();
   }
 
   activate(id) {
+    if (id === 'buy' && this.currentGuest?.role === 'story' && this.phase === 'presented') return this.acceptStoryVisit();
     if (id === 'buy' && this.currentGuest?.role === 'repair') {
       if (this.currentGuest.repairStage === 'request') this.acceptRepairCommission();
       else if (this.currentGuest.repairStage === 'return') this.returnRepairCommission();
@@ -4214,6 +4434,17 @@ export class ShopScene extends Phaser.Scene {
     } else if (id === 'buy' && this.phase === 'sellPrepared' && this.activeSaleItem && this.currentGuest?.role === 'buyer') {
       const item = this.activeSaleItem;
       const price = this.currentTradePrice;
+      const terms = this.getSaleTerms(item);
+      if (!accepts(this.currentGuest,item) || terms.price !== price) {
+        this.showToast('需求或预算有变化，请撤回商品重新确认',1800);
+        return;
+      }
+      const batch = terms.delivery;
+      const companions = batch ? this.batchCompanions(item) : [];
+      if (batch && (item.definitionId !== 'talisman' || companions.length !== 2)) {
+        this.showToast('请撤回报价，备齐三张灵札后再交付',1800);
+        return;
+      }
       const result = this.tradeService.sell(item.instanceId, price, ITEM_OWNER.CUSTOMER);
       if (!result.ok) {
         this.showToast('物品状态已变化 · 出售未提交', 1700);
@@ -4221,14 +4452,20 @@ export class ShopScene extends Phaser.Scene {
         return;
       }
       const soldZone = this.activeSaleOrigin?.zone;
+      if (this.currentGuest.eventType === 'garlic-order' && item.definitionId === 'onion') this.story.garlic++;
       const meilingFoodPurchase = this.currentGuest.eventType === 'meiling-food-purchase';
       const reimuTalismanDelivery = this.currentGuest.eventType === 'reimu-talisman-request'
         && item.definitionId === 'talisman';
-      if (reimuTalismanDelivery) this.talismanDelivered = true;
+      if (reimuTalismanDelivery) {
+        for (const extra of companions) this.itemStore.transition(extra,ITEM_STATE.SOLD,{
+          expectedState:ITEM_STATE.PLAYER_INVENTORY,owner:ITEM_OWNER.CUSTOMER,
+        });
+        this.talismanDelivered = true;
+      }
       this.popularity += 1;
       this.cashText.setText(`${this.tradeService.balance.toLocaleString('zh-CN')} 文`);
       this.dialogueText.setText(reimuTalismanDelivery
-        ? '博丽灵梦：灵札我收下了。'
+        ? '博丽灵梦：三张灵札我收下了。'
         : meilingFoodPurchase
         ? '红美铃：谢谢。红雾异变确实是红魔馆引发的。'
         : `${this.currentGuest.name}：成交，我收下${this.itemName(item)}了。`);
@@ -4243,7 +4480,6 @@ export class ShopScene extends Phaser.Scene {
       this.renderGrid(soldZone);
       this.renderVisitorHeader();
       const canContinueShopping = this.currentGuest.purchasesMade < this.currentGuest.purchaseLimit
-        && this.currentGuest.remainingBudget > 0
         && this.hasBuyerStockInterest();
       if (canContinueShopping) {
         this.phase = 'presented';
@@ -4253,7 +4489,7 @@ export class ShopScene extends Phaser.Scene {
         this.setAppraisalItem(null);
         this.counterPrompt.setText(`还想看看：${this.currentGuest.interests.join('、')} · 剩余预算 ${this.currentGuest.remainingBudget} 文`).setVisible(true);
         this.actionHint.setText(`已买 ${this.currentGuest.purchasesMade}/${this.currentGuest.purchaseLimit} 件 · 可继续从储物柜挑选。`);
-        this.showToast(`零售成交 · 收入 ${price} 文 · 顾客还可继续挑选`, 1900);
+        this.showToast(price === 0 ? '赠送成功 · 顾客还可继续挑选' : `零售成交 · 收入 ${price} 文 · 顾客还可继续挑选`, 1900);
       } else {
         this.phase = 'sold';
         this.actionHint.setText(reimuTalismanDelivery
@@ -4261,7 +4497,8 @@ export class ShopScene extends Phaser.Scene {
           : meilingFoodPurchase
           ? '食品已售出 · 红美铃透露红雾异变由红魔馆引发。'
           : '成交后商品离开库存，资金已入账。');
-        this.showToast(`零售成交 · 收入 ${price} 文 · 人气 +1`, 1900);
+        this.showToast(batch ? `已交付三张灵札 · 收入 ${price} 文 · 人气 +1` : price === 0 ? '赠送成功 · 人气 +1'
+          : `零售成交 · 收入 ${price} 文 · 人气 +1`, 1900);
         this.departCustomer();
       }
     } else if (id === 'decline' && this.phase === 'sellPrepared' && this.activeSaleItem) {
@@ -4328,6 +4565,15 @@ export class ShopScene extends Phaser.Scene {
     this.updateDayButton();
     this.updateEnvironment();
     for (const button of this.actionButtons) {
+      if (this.currentGuest?.role === 'story') {
+        const gift = this.currentGuest.eventType === 'garlic-gift';
+        const ready = this.story.furnace === 'ready';
+        button.enabled = this.phase === 'presented' && (button.id === 'decline' ||
+          (button.id === 'buy' && (gift || ready || this.story.furnace === 'none')));
+        button.label.setText(button.id === 'decline' ? '送客' : button.id !== 'buy' ? '—' :
+          gift ? '领取蒜种' : ready ? '确认交还' : this.story.furnace === 'none' ? '接受委托' : '修理中');
+        continue;
+      }
       const isRepairGuest = this.currentGuest?.role === 'repair';
       if (button.id === 'buy') {
         const customerItemFits = this.customerWatchItem?.state === ITEM_STATE.PENDING_PURCHASE
@@ -4350,7 +4596,9 @@ export class ShopScene extends Phaser.Scene {
       if (button.id === 'decline') button.enabled = ['presented', 'prepared', 'sellPrepared'].includes(this.phase);
       if (button.id === 'buy') button.label.setText(isRepairGuest
         ? this.currentGuest.repairStage === 'request' ? '接下修理' : this.currentGuest.repairStage === 'return' ? '交还物品' : '待修复'
-        : this.activeSaleItem || this.currentGuest?.role === 'buyer' ? '确认出售' : '单件收购');
+        : this.activeSaleItem && this.currentGuest?.role === 'buyer'
+          ? this.getSaleTerms(this.activeSaleItem).label
+          : this.currentGuest?.role === 'buyer' ? '确认出售' : '单件收购');
       if (button.id === 'decline') button.label.setText(isRepairGuest
         ? this.currentGuest.repairStage === 'request' ? '拒绝委托' : this.currentGuest.repairStage === 'return' ? '稍后交还' : '送客'
         : this.activeSaleItem ? '撤回商品'
@@ -4399,7 +4647,7 @@ export class ShopScene extends Phaser.Scene {
     const environmentText = this.currentWeather && this.currentTimeOfDay
       ? `天气${this.currentWeather.label}，时刻${this.currentTimeOfDay.label}。`
       : '';
-    const campaign = getCampaignState(this.day);
+    const campaign = getCampaignState(this.day, this.story?.endless);
     return `${environmentText}第${campaign.week}周 第${campaign.dayOfWeek}天，人气 ${this.popularity}，余额 ${this.tradeService.balance} 文。${customerText}${phaseText[this.phase] || ''}${researchText}${workshopText}`;
   }
 

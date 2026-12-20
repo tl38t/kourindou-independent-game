@@ -1,4 +1,4 @@
-import { ITEM_DEFINITIONS as goods, ECONOMY, REPAIR_RECIPES } from './catalog.js';
+import { TALISMAN_VALUES, ITEM_DEFINITIONS as goods, ECONOMY, REPAIR_RECIPES } from './catalog.js';
 import { WALLETS } from './economy-sheet.js';
 
 function profile(npcId, species, sells, buys = sells) {
@@ -92,17 +92,30 @@ export function accepts(guest,item) {
   return (guest.demand[id]||0) > (guest.purchasedDefinitionIds||[]).filter(k=>k===id).length;
 }
 export function appraisal(item) {
+  if (item.definitionId === 'talisman') return TALISMAN_VALUES[item.qualityMetrics?.grade ?? item.quality] ?? goods.talisman.baseValue;
+  if (item.definitionId === 'inkIngot') return Math.round(goods.inkIngot.baseValue * (item.inkUses ?? 3) / 3);
   const recipe=REPAIR_RECIPES.find(r=>r.definitionId===item.definitionId && r.severity===item.repairSeverity);
   if(!recipe) return goods[item.definitionId].baseValue;
   return Math.round(recipe.dismantleOutputs.reduce((sum,k)=>sum+goods[k].baseValue,0)*recipe.purchaseMultiplier);
 }
 export function salePrice(item,guest) {
+  if (guest?.eventType === 'garlic-order' && item.definitionId === 'onion') return 90;
   const retail=Math.round(appraisal(item)*ECONOMY.retailRate);
   const bonus=guest?.preferredPurchaseItemId===item.definitionId ? guest.preferredPurchaseBonusRate??0.3 : 0;
   const premium=guest?.canSeeYouki && item.youkiLevel>0 ? guest.youkiPremium||0 : 0;
   return Math.round(retail*(1+bonus))+premium;
 }
+export function saleTerms(item, guest, companions = []) {
+  const delivery = guest.eventType === 'reimu-talisman-request';
+  const listed = salePrice(item, guest) + (delivery
+    ? companions.reduce((sum,extra)=>sum+salePrice(extra,guest),0) : 0);
+  const budget = guest.remainingBudget ?? guest.budget;
+  if (!Number.isSafeInteger(budget) || budget < 0) throw new Error('Invalid buyer budget');
+  const price = Math.min(listed, budget);
+  const label = price === 0 ? '确认赠送' : price < listed ? '低价出售' : delivery ? '确认交付' : '确认出售';
+  return {listed, price, difference: listed - price, label, delivery};
+}
 export function canStack(a,b) {
-  return a.definitionId===b.definitionId && goods[a.definitionId].stackable &&
+  return a.definitionId===b.definitionId && goods[a.definitionId].stackable && a.inkUses === b.inkUses &&
     !a.youkiLevel && !b.youkiLevel && !a.repairSeverity && !b.repairSeverity;
 }

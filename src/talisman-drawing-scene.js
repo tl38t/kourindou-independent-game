@@ -417,7 +417,8 @@ export class TalismanDrawingScene extends Phaser.Scene {
       this.statusText.setText('先完成至少一笔描画，再结束练习。');
       return;
     }
-    this.resultMetrics = this.scorePractice();
+    const metrics = this.scorePractice();
+    this.resultMetrics = {...metrics, ...this.scoreDemoQuality(metrics)};
     this.showResultPanel();
     this.refreshStatus();
   }
@@ -458,14 +459,14 @@ export class TalismanDrawingScene extends Phaser.Scene {
         fontFamily: FONT, fontSize: '12px', color: '#b7a58e',
       }).setOrigin(0.5));
     } else {
-      this.resultLayer.add(this.add.text(W / 2, 405, '正式品质规则待标定；本次只记录原始指标。', {
+      this.resultLayer.add(this.add.text(W / 2, 405, `本张评分 ${metrics.score} 分 · ${metrics.grade} · 品质不影响交付`, {
         fontFamily: FONT, fontSize: '13px', color: '#e2b86f',
       }).setOrigin(0.5));
-      this.resultLayer.add(this.add.text(W / 2, 434, '此阴阳鱼为试玩用临时符样，不是最终灵札符样。', {
+      this.resultLayer.add(this.add.text(W / 2, 434, '确认后消耗符纸、结晶各一份和 1/3 锭墨，夜间花 1 点制符。', {
         fontFamily: FONT, fontSize: '13px', color: '#b7a58e',
       }).setOrigin(0.5));
     }
-    this.addResultButton(420, 490, 190, 52, this.demoMode ? '完成试玩' : '确认制作灵札', () => this.submitResult(), COLORS.mint);
+    this.addResultButton(420, 490, 190, 52, this.demoMode ? '完成试玩' : '确认开工 · 一张', () => this.submitResult(), COLORS.mint);
     this.addResultButton(670, 490, 190, 52, '重画一次', () => this.restartPractice(), COLORS.amber);
   }
 

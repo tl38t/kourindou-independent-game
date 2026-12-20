@@ -142,6 +142,7 @@ export class ItemStore {
       condition,
       // 0 means no detectable residue; 1–3 are increasing youki traces.
       youkiLevel: options.youkiLevel ?? 0,
+      ...(definitionId === 'inkIngot' ? {inkUses: options.inkUses ?? 3} : {}),
       quality: options.quality ?? 'unassessed',
       ...(options.qualityMetrics ? { qualityMetrics: { ...options.qualityMetrics } } : {}),
       appraisal: cloneAppraisal(options.appraisal || { status: 'unappraised', authenticity: null, notes: [] }),
@@ -155,6 +156,7 @@ export class ItemStore {
     if (!Number.isInteger(item.youkiLevel) || item.youkiLevel < 0 || item.youkiLevel > 3) {
       throw new Error('Item youkiLevel must be an integer between 0 and 3.');
     }
+    if (definitionId === 'inkIngot' && ![1,2,3].includes(item.inkUses)) throw new Error('Invalid ink uses');
     this.items.set(instanceId, item);
     this.#addToLocation(item);
     return item;
